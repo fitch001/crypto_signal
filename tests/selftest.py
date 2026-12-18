@@ -1313,4 +1313,18 @@ async def _long_retry_scenario():
     except asyncio.CancelledError: pass
 asyncio.run(_long_retry_scenario())
 print("v4.9 spot/rest-fallback ok")
+# 前端脚本语法护栏 (v4.10): v4.9 renderLegend 少一个 } 导致整页 JS
+# SyntaxError、界面全空点哪没反应。自测环境无 JS 引擎, 用括号配平
+# 计数兜底拦截此类缺括号 (模板字符串 ${} 与字符串内括号在本文件
+# 恰好自配平, 历史版本均相等)。
+import re as _re10
+_html10 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "index.html"),
+    encoding="utf-8").read()
+_js10 = _re10.findall(r"<script>(.*?)</script>", _html10, _re10.S)[-1]
+for _a, _b in (("{", "}"), ("(", ")"), ("[", "]")):
+    assert _js10.count(_a) == _js10.count(_b), \
+        (_a, _js10.count(_a), _b, _js10.count(_b))
+assert "safeCard" in _js10 and "refresh failed" in _js10
+print("v4.10 frontend syntax guard ok")
 print("ALL SELFTESTS PASSED")

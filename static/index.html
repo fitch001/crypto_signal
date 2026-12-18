@@ -340,7 +340,7 @@ function analysisHtml(s){
  ${a.risk?'<br>风险：'+esc(a.risk):''}</div>`;}
 function card(s){
  const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
- const dist=s.dist_pct!=null?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
+ const dist=typeof s.dist_pct=='number'&&isFinite(s.dist_pct)?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
  const sel=SELECTED.has(s.id);
  return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}
@@ -358,6 +358,7 @@ function card(s){
  ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}','${s.id}')">📈 看图</button>`:''}
  <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
  </div></div>`;}
+function safeCard(s){try{return card(s||{});}catch(e){return '<div class="card">信号渲染异常（已隔离，不影响其他信号）：'+esc(e&&e.message||e)+'</div>';}}
 /* ===== 勾选批量管理 ===== */
 function currentList(){ /* 当前页实际显示的信号（全选范围） */
  if(VIEW=='overview')return SIGNALS.slice(0,5);
@@ -397,7 +398,7 @@ async function deleteSelected(){
 function renderList(){
  const list=currentList();
  $('list-count').textContent='共 '+list.length+' 条';
- $('signal-list').innerHTML=list.length?list.map(card).join('')
+ $('signal-list').innerHTML=list.length?list.map(safeCard).join('')
   :'<div class="empty">暂无信号（12 小时内）。点右上角「立刻刷新」可立即拉一轮观潮并刷新价格。</div>';}
 function renderOverview(){
  const tg=SIGNALS.filter(s=>s.source=='tg'),kol=SIGNALS.filter(s=>s.source=='kol');
@@ -444,11 +445,14 @@ function renderOverview(){
   ['拒绝原因',esc(reasons)],
  ].map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
  const recent=SIGNALS.slice(0,5);
- $('recent-list').innerHTML=recent.length?recent.map(card).join('')
+ $('recent-list').innerHTML=recent.length?recent.map(safeCard).join('')
   :'<div class="empty">暂无信号</div>';}
 async function refresh(){
+ try{
  const r=await fetch('/api/board');if(r.status==401){loginPrompt();return;}
- const d=await r.json();SIGNALS=d.signals;STATUS=d.status;
+ const d=await r.json();
+ SIGNALS=Array.isArray(d.signals)?d.signals:[];
+ STATUS=(d.status&&typeof d.status=='object')?d.status:{};
  const alive=new Set(SIGNALS.map(s=>s.id));
  for(const id of[...SELECTED])if(!alive.has(id))SELECTED.delete(id);
  $('cnt-all').textContent=SIGNALS.length;
@@ -473,10 +477,12 @@ async function refresh(){
  pf.innerHTML=`<i></i>行情流 ${['币安','欧易','Bitget'].map(vmark).join(' ')}`;
  const pv=$('pill-version');pv.className='pill '+(STATUS.version?'ok':'bad');
  pv.textContent=STATUS.version?('v'+STATUS.version):'旧版·无版本号';
- if(VIEW=='chart')renderChartOptions();
- if(VIEW=='overview')renderOverview();
- if(['all','tg','kol'].includes(VIEW))renderList();
- updateBatchBar();}
+ if(VIEW=='chart')try{renderChartOptions();}catch(e){}
+ if(VIEW=='overview')try{renderOverview();}catch(e){console.error(e);}
+ if(['all','tg','kol'].includes(VIEW))try{renderList();}catch(e){console.error(e);}
+ updateBatchBar();
+ }catch(e){console.error('refresh failed',e);
+  const pv=$('pill-version');if(pv&&pv.textContent.includes('…'))pv.textContent='连接后端失败·重试中';}}
 async function manualRefresh(){
  const b=$('refresh-btn');b.disabled=true;b.textContent='刷新中…';
  $('refresh-note').textContent='正在补抓 TG + 拉观潮 + 刷新币安价格…';
@@ -725,7 +731,7 @@ function renderLegend(){
  if(lp){lp.textContent=fmtPrice(last.close);
   lp.style.color=last.close>=last.open?'#2ebd85':'#f6465d';}
  const ls=$('chart-last-src');
- if(ls){const bm=((STATUS.feeds||{})['币安']||{}).mode;ls.textContent=CHART.source+'现价 · '+(CHART.source=='币安'&&bm=='rest'?'REST 1秒轮询':CHART.source=='币安'&&bm=='spot'?'币安现货流逐秒':'行情流逐秒实时');}
+ if(ls){const bm=((STATUS.feeds||{})['币安']||{}).mode;ls.textContent=CHART.source+'现价 · '+(CHART.source=='币安'&&bm=='rest'?'REST 1秒轮询':CHART.source=='币安'&&bm=='spot'?'币安现货流逐秒':'行情流逐秒实时');}}
 function drawSignalLines(){
  const cs=CHART.series.cs;if(!cs)return;
  CHART.lines.forEach(l=>{try{cs.removePriceLine(l);}catch(e){}});
