@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.9.0
+// @version      1.0.0
 // @description  监控钻石VIP群与禁言发单群（2026-12-19 临时加交流群测试提取链路，测完摘除）：盯会话列表，新消息自动点开提取全文，送本地信号程序。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -14,15 +14,15 @@
   const ALLOW = ['钻石VIP', '禁言发单', '交流群'];  // 交流群为临时测试
   const DENY = [];
   const allowed = t => ALLOW.some(k => t.includes(k)) && !DENY.some(k => t.includes(k));
-  const seen = new Set(JSON.parse(localStorage.getItem('webmon_seen_v2') || '[]'));
-  const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base_v2') || '[]'));
+  const seen = new Set(JSON.parse(localStorage.getItem('webmon_seen_v3') || '[]'));
+  const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base_v3') || '[]'));
   const chatState = {};   // title -> {preview, unread}
   let queue = [], busy = false;
   const harvestedAt = {};  // title -> {text, at}
 
   function save() {
-    localStorage.setItem('webmon_seen_v2', JSON.stringify([...seen].slice(-3000)));
-    localStorage.setItem('webmon_base_v2', JSON.stringify([...baselined]));
+    localStorage.setItem('webmon_seen_v3', JSON.stringify([...seen].slice(-3000)));
+    localStorage.setItem('webmon_base_v3', JSON.stringify([...baselined]));
   }
   function post(path, data) {
     return new Promise(res => {
@@ -100,6 +100,7 @@
   }
 
   async function harvest(chat, sendLast) {
+   try {
     const msgs = extractMessages(chat);
     console.log('[webmon] 提取', chat, msgs.length, '条');
     if (!msgs.length) return;
@@ -110,15 +111,17 @@
       msgs.forEach(m => seen.add(m.key));
       baselined.add(chat); save();
       let ins = null;
-      if (tail.length) { const r = await post('/messages', { chat, messages: tail }); ins = r.body && r.body.inserted; }
+      if (tail.length) { console.log('[webmon] 准备补发', chat, tail.length, '条'); const r = await post('/messages', { chat, messages: tail }); console.log('[webmon] 补发返回', r.status, r.body); ins = r.body && r.body.inserted; }
       console.log('[webmon] 基线', chat, msgs.length, '补发', tail.length, '入库', ins);
       return;
     }
     const fresh = msgs.filter(m => !seen.has(m.key));
     if (!fresh.length) return;
     fresh.forEach(m => seen.add(m.key)); save();
+    console.log('[webmon] 准备发送', chat, fresh.length, '条');
     const r = await post('/messages', { chat, messages: fresh });
     console.log('[webmon] 新消息', chat, fresh.length, '送达状态', r.status, '入库', r.body && r.body.inserted);
+   } catch (e) { console.log('[webmon] harvest出错', chat, e); }
   }
 
   async function processQueue() {
