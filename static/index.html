@@ -29,6 +29,16 @@ a{color:#1668dc}
 .btn:hover{background:#0958d9}.btn:disabled{background:#a8c8f0;border-color:#a8c8f0;cursor:wait}
 .btn.ghost{background:#fff;color:#1f2329;border-color:#d9d9d9}.btn.ghost:hover{color:#1668dc;border-color:#1668dc}
 .btn.danger{background:#fff;color:#cf1322;border-color:#ffa39e}.btn.danger:hover{background:#fff1f0;color:#cf1322;border-color:#ff4d4f}
+.btn.danger:disabled{background:#f5f5f5;color:#bfbfbf;border-color:#e4e7ed;cursor:not-allowed}
+.btn.ghost:disabled{background:#f5f5f5;color:#bfbfbf;border-color:#e4e7ed;cursor:not-allowed}
+/* ===== batch selection ===== */
+#batch-bar{display:none;gap:10px;align-items:center;background:#fff;border:1px solid #e4e7ed;
+ border-radius:8px;padding:9px 14px;margin-bottom:14px;flex-wrap:wrap}
+#batch-bar.on{display:flex}
+#batch-bar .sel-count{font-weight:600}
+#batch-bar .hint2{color:#8a94a6;font-size:12.5px}
+.card.selected{border-color:#1668dc;background:#f0f6ff;box-shadow:0 0 0 1px #1668dc inset}
+.selbox{width:17px;height:17px;cursor:pointer;accent-color:#1668dc;flex:0 0 auto}
 .btn.small{padding:4px 12px;font-size:12.5px}
 #content{padding:18px 20px 40px}
 .view{display:none}.view.on{display:block}
@@ -128,10 +138,19 @@ textarea{min-height:150px;line-height:1.6}
     <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
+    <button class="btn ghost" id="infeasible-btn" onclick="removeInfeasible()">移除不可行</button>
     <button class="btn danger" id="clear-btn" onclick="clearAll()">🗑 一键清空</button>
     <button class="btn" id="refresh-btn" onclick="manualRefresh()">⟳ 立刻刷新</button>
   </div>
   <div id="content">
+    <!-- 勾选批量操作（总览/全部/TG/观潮共用） -->
+    <div id="batch-bar">
+      <span class="sel-count" id="sel-count">已选 0 条</span>
+      <button class="btn ghost small" id="sel-all-btn" onclick="selectAll()">全选（当前列表）</button>
+      <button class="btn ghost small" id="sel-none-btn" onclick="clearSelection()" disabled>取消选择</button>
+      <button class="btn danger small" id="sel-del-btn" onclick="deleteSelected()" disabled>🗑 删除所选</button>
+      <span class="hint2">勾选卡片左上角方框后批量删除；删掉的旧信号不会被补抓回来</span>
+    </div>
     <!-- 总览 -->
     <section class="view on" id="view-overview">
       <div class="stats">
@@ -226,6 +245,7 @@ textarea{min-height:150px;line-height:1.6}
 <script>
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
+const SELECTED=new Set(); /* 勾选的信号 id；切页/筛选/SSE 刷新都保留，只剔除已下板的 */
 const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',settings:'设置'};
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
@@ -235,7 +255,8 @@ function show(v){VIEW=v;
  $('view-settings').classList.toggle('on',v=='settings');
  if(v=='settings')loadSettings();
  if(['all','tg','kol'].includes(v))renderList();
- if(v=='overview')renderOverview();}
+ if(v=='overview')renderOverview();
+ updateBatchBar();}
 function fmt(x){if(x==null)return'未提供';return Array.isArray(x)?(x.length?x.join(' / '):'未提供'):x;}
 function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.floor(s)+'秒前';
  if(s<3600)return Math.floor(s/60)+'分钟前';return (s/3600).toFixed(1)+'小时前';}
@@ -270,7 +291,8 @@ function card(s){
  const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
  const dist=s.dist_pct!=null?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
- return `<div class="card"><div class="top">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}
+ const sel=SELECTED.has(s.id);
+ return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}
  <span class="tag src">${s.source=='tg'?'TG':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time">${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
@@ -284,11 +306,42 @@ function card(s){
  <button class="btn ghost small" onclick="reanalyze('${s.id}')">重新分析</button>
  <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
  </div></div>`;}
-function renderList(){
+/* ===== 勾选批量管理 ===== */
+function currentList(){ /* 当前页实际显示的信号（全选范围） */
+ if(VIEW=='overview')return SIGNALS.slice(0,5);
  let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW);
  const fd=$('f-dir').value,fv=$('f-verdict').value;
  if(fd)list=list.filter(s=>s.direction==fd);
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
+ return list;}
+function updateBatchBar(){
+ $('batch-bar').classList.toggle('on',VIEW!='settings');
+ $('sel-count').textContent='已选 '+SELECTED.size+' 条';
+ $('sel-del-btn').disabled=!SELECTED.size;
+ $('sel-none-btn').disabled=!SELECTED.size;}
+function toggleSelect(id,box){
+ if(box.checked)SELECTED.add(id);else SELECTED.delete(id);
+ const c=box.closest('.card');if(c)c.classList.toggle('selected',box.checked);
+ updateBatchBar();}
+function selectAll(){currentList().forEach(s=>SELECTED.add(s.id));
+ if(VIEW=='overview')renderOverview();else renderList();updateBatchBar();}
+function clearSelection(){SELECTED.clear();
+ if(VIEW=='overview')renderOverview();else if(['all','tg','kol'].includes(VIEW))renderList();
+ updateBatchBar();}
+async function deleteSelected(){
+ const ids=[...SELECTED];if(!ids.length)return;
+ if(!confirm('确定删除已选的 '+ids.length+' 条信号吗？\n删掉的旧信号不会被补抓回来，新信号照常上板。'))return;
+ const b=$('sel-del-btn');b.disabled=true;
+ try{
+  const r=await(await fetch('/api/dismiss-batch',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({ids})})).json();
+  if(CHAT_ID&&ids.includes(CHAT_ID))closeChat();
+  SELECTED.clear();
+  await refresh();
+  toast('已删除 '+(r.deleted??ids.length)+' 条信号');
+ }catch(e){toast('删除失败：'+e);updateBatchBar();}}
+function renderList(){
+ const list=currentList();
  $('list-count').textContent='共 '+list.length+' 条';
  $('signal-list').innerHTML=list.length?list.map(card).join('')
   :'<div class="empty">暂无信号（12 小时内）。点右上角「立刻刷新」可立即拉一轮观潮并刷新价格。</div>';}
@@ -332,6 +385,8 @@ function renderOverview(){
 async function refresh(){
  const r=await fetch('/api/board');if(r.status==401){loginPrompt();return;}
  const d=await r.json();SIGNALS=d.signals;STATUS=d.status;
+ const alive=new Set(SIGNALS.map(s=>s.id));
+ for(const id of[...SELECTED])if(!alive.has(id))SELECTED.delete(id);
  $('cnt-all').textContent=SIGNALS.length;
  $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg').length;
  $('cnt-kol').textContent=SIGNALS.filter(s=>s.source=='kol').length;
@@ -345,7 +400,8 @@ async function refresh(){
  pr.title=rec.detail||'';
  pr.innerHTML=`<i></i>${esc(rec.label||'识别模式未知')}`;
  if(VIEW=='overview')renderOverview();
- if(['all','tg','kol'].includes(VIEW))renderList();}
+ if(['all','tg','kol'].includes(VIEW))renderList();
+ updateBatchBar();}
 async function manualRefresh(){
  const b=$('refresh-btn');b.disabled=true;b.textContent='刷新中…';
  $('refresh-note').textContent='正在补抓 TG + 拉观潮 + 刷新币安价格…';
@@ -362,13 +418,26 @@ async function manualRefresh(){
   toast(msg);$('refresh-note').textContent=msg;
  }catch(e){toast('刷新失败：'+e);$('refresh-note').textContent='';}
  b.disabled=false;b.textContent='⟳ 立刻刷新';}
-async function dismiss(id){await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
+async function dismiss(id){SELECTED.delete(id);
+ await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
+async function removeInfeasible(){
+ const n=SIGNALS.filter(s=>verdictOf(s)=='不可行').length;
+ if(!n){toast('当前看板没有结论为「不可行」的信号');return;}
+ if(!confirm('确定移除当前看板全部 '+n+' 条「不可行」信号吗？\nTG 与观潮都移除，可行/谨慎可行/未分析的不动；移除的旧信号不会被补抓回来。'))return;
+ const b=$('infeasible-btn');b.disabled=true;
+ try{
+  const r=await(await fetch('/api/dismiss-infeasible',{method:'POST'})).json();
+  await refresh();
+  toast('已移除 '+(r.deleted??n)+' 条不可行信号');
+ }catch(e){toast('移除失败：'+e);}
+ b.disabled=false;}
 async function clearAll(){
  if(!SIGNALS.length){toast('看板已经是空的');return;}
  if(!confirm('确定清空当前看板全部 '+SIGNALS.length+' 条信号吗？\nTG 与观潮信号都会清掉，清掉的旧信号不会被补抓回来，新信号照常上板。'))return;
  const b=$('clear-btn');b.disabled=true;
  try{
   const r=await(await fetch('/api/clear',{method:'POST'})).json();
+  SELECTED.clear();
   if(CHAT_ID)closeChat();
   await refresh();
   toast('已清空 '+(r.cleared??0)+' 条信号');

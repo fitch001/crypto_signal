@@ -78,6 +78,64 @@ def dismiss(sid, reason="manual"):
     update(sid, dismissed=1, remove_reason=reason)
 
 
+def dismiss_batch(ids):
+    """勾选批量删除: soft-delete the given signals (TG + 观潮 mixed ok).
+
+    Same contract as clear_board: rows stay so dedupe keeps catch-up/
+    polling from re-boarding them; AI chats of the deleted signals go
+    with them. Unknown / already-dismissed ids are ignored.
+    Returns how many signals were actually removed from the board."""
+    ids = list(dict.fromkeys(str(i) for i in (ids or []) if i))
+    if not ids:
+        return 0
+    with _lock:
+        c = conn()
+        ph = ",".join("?" * len(ids))
+        live = [r[0] for r in c.execute(
+            f"SELECT id FROM signals WHERE dismissed=0 AND id IN ({ph})",
+            ids).fetchall()]
+        if live:
+            ph = ",".join("?" * len(live))
+            c.execute(
+                f"""UPDATE signals SET dismissed=1, remove_reason='batch'
+                    WHERE id IN ({ph})""", live)
+            c.execute(f"DELETE FROM chats WHERE signal_id IN ({ph})", live)
+            c.commit()
+        return len(live)
+
+
+def dismiss_infeasible(now=None):
+    """移除不可行: soft-delete board signals whose AI verdict is 不可行.
+
+    Only current-board (<12h, not dismissed) TG + 观潮 signals with a
+    parsed analysis verdict of exactly '不可行'; feasible / cautious /
+    unanalysed / errored signals stay. Rows stay for dedupe; AI chats
+    of removed signals are deleted. Returns removed count."""
+    now = now or time.time()
+    with _lock:
+        c = conn()
+        rows = c.execute(
+            """SELECT id, analysis FROM signals
+               WHERE dismissed=0 AND signal_time>?""",
+            (now - 12 * 3600,)).fetchall()
+        ids = []
+        for sid, analysis in rows:
+            try:
+                verdict = json.loads(analysis or "{}").get("verdict")
+            except Exception:
+                verdict = None
+            if verdict == "不可行":
+                ids.append(sid)
+        if ids:
+            ph = ",".join("?" * len(ids))
+            c.execute(
+                f"""UPDATE signals SET dismissed=1,
+                    remove_reason='infeasible' WHERE id IN ({ph})""", ids)
+            c.execute(f"DELETE FROM chats WHERE signal_id IN ({ph})", ids)
+            c.commit()
+        return len(ids)
+
+
 def clear_board(now=None):
     """一键清空: soft-delete every not-yet-dismissed signal (TG + 观潮).
 

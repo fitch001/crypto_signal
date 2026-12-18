@@ -506,6 +506,69 @@ db.dismiss("tg:clear:2")
 assert db.clear_board() == 0 and db.board() == []
 print("one-click clear ok")
 
+# 10b) batch dismiss: selected subset removed, rest stay, dedupe holds,
+#      chats of deleted go, unknown/already-dismissed ids ignored
+for sid, src in (("tg:batch:1", "tg"), ("kol:batch:1", "kol"),
+                 ("tg:batch:2", "tg")):
+    assert db.insert({"id": sid, "source": src, "source_name": "测试",
+                      "coin": "BTC", "direction": "long", "entry": [45000],
+                      "signal_time": now})
+db.chat_add("tg:batch:1", "user", "这单呢？")
+db.chat_add("tg:batch:2", "user", "留着")
+assert db.dismiss_batch([]) == 0                       # empty selection
+assert db.dismiss_batch(["tg:batch:1", "kol:batch:1",
+                         "tg:batch:1", "不存在的id"]) == 2
+assert [s["id"] for s in db.board()] == ["tg:batch:2"]
+assert db.chat_list("tg:batch:1") == []                # deleted: chat gone
+assert db.chat_list("tg:batch:2") != []                # kept: chat stays
+assert db.dismiss_batch(["tg:batch:1"]) == 0           # already dismissed
+assert not db.insert({"id": "tg:batch:1", "source": "tg",
+                      "signal_time": now})             # dedupe: no re-board
+assert not db.insert({"id": "kol:batch:1", "source": "kol",
+                      "signal_time": now})
+# endpoint shape: ids list in, deleted count out; non-list rejected
+class _Req:
+    def __init__(self, body):
+        self._body = body
+    async def json(self):
+        return self._body
+resp = asyncio.run(app_main.dismiss_batch(_Req({"ids": ["tg:batch:2"]})))
+assert resp == {"ok": True, "deleted": 1}, resp
+assert db.board() == []
+bad = asyncio.run(app_main.dismiss_batch(_Req({"ids": "tg:batch:2"})))
+assert bad.status_code == 400
+print("batch dismiss ok")
+
+# 10c) remove-infeasible: only verdict=不可行 on board goes; feasible /
+#      cautious / unanalysed / errored stay; dedupe + chats handled
+import json as _json
+for sid, src, verdict in (("tg:inf:1", "tg", "不可行"),
+                          ("kol:inf:1", "kol", "不可行"),
+                          ("tg:inf:2", "tg", "可行"),
+                          ("tg:inf:3", "tg", "谨慎可行"),
+                          ("tg:inf:4", "tg", None)):
+    assert db.insert({"id": sid, "source": src, "source_name": "测试",
+                      "coin": "ETH", "direction": "short", "entry": [1500],
+                      "signal_time": now})
+    if verdict:
+        db.update(sid, analysis=_json.dumps({"verdict": verdict},
+                                            ensure_ascii=False),
+                  analysis_status="done")
+db.update("tg:inf:4", analysis=_json.dumps({"error": "接口超时"}),
+          analysis_status="error")
+db.chat_add("kol:inf:1", "user", "为什么不可行")
+resp = asyncio.run(app_main.dismiss_infeasible())
+assert resp == {"ok": True, "deleted": 2}, resp
+assert sorted(s["id"] for s in db.board()) == \
+    ["tg:inf:2", "tg:inf:3", "tg:inf:4"], db.board()
+assert db.chat_list("kol:inf:1") == []
+assert not db.insert({"id": "tg:inf:1", "source": "tg",
+                      "signal_time": now})             # dedupe: no re-board
+assert db.dismiss_infeasible() == 0                    # none left
+db.clear_board()
+assert db.board() == []
+print("remove infeasible ok")
+
 # 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
@@ -516,5 +579,13 @@ assert "llm_semantic_enabled" in html and "llm_recognize_prompt" in html
 assert "pill-recognizer" in html and "recognizer" in html
 assert "clear-btn" in html and "clearAll" in html and "/api/clear" in html
 assert "一键清空" in html and "confirm(" in html
+# batch selection hooks: checkbox per card, toolbar, endpoint, empty-state
+assert "selbox" in html and "toggleSelect" in html and "SELECTED" in html
+assert "batch-bar" in html and "sel-count" in html and "已选" in html
+assert "selectAll" in html and "clearSelection" in html
+assert "deleteSelected" in html and "/api/dismiss-batch" in html
+assert 'id="sel-del-btn" onclick="deleteSelected()" disabled' in html
+assert "infeasible-btn" in html and "removeInfeasible" in html
+assert "/api/dismiss-infeasible" in html and "移除不可行" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

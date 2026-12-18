@@ -181,6 +181,26 @@ async def dismiss(sid: str):
     return {"ok": True}
 
 
+@app.post("/api/dismiss-batch")
+async def dismiss_batch(request: Request):
+    """勾选批量删除：传 {"ids": [...]}，软删除保留去重不回抓。"""
+    body = await request.json()
+    ids = body.get("ids") or []
+    if not isinstance(ids, list):
+        return JSONResponse({"error": "ids 必须是列表"}, status_code=400)
+    deleted = db.dismiss_batch(ids[:1000])
+    state.broadcast("refresh", {})
+    return {"ok": True, "deleted": deleted}
+
+
+@app.post("/api/dismiss-infeasible")
+async def dismiss_infeasible():
+    """移除不可行：一键软删除看板全部 AI 结论为「不可行」的信号。"""
+    deleted = db.dismiss_infeasible()
+    state.broadcast("refresh", {})
+    return {"ok": True, "deleted": deleted}
+
+
 @app.post("/api/clear")
 async def clear_board():
     """一键清空看板全部信号（TG+观潮，软删除保留去重）。"""
