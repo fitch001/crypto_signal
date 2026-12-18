@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.3.0
+// @version      0.4.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -18,6 +18,7 @@
   const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base_v2') || '[]'));
   const chatState = {};   // title -> {preview, unread}
   let queue = [], busy = false;
+  const harvestedAt = {};  // title -> {text, at}
 
   function save() {
     localStorage.setItem('webmon_seen_v2', JSON.stringify([...seen].slice(-3000)));
@@ -59,10 +60,9 @@
   }
 
   function openChatTitle() {
-    // 消息区顶部标题：取不在会话列表里的白名单 h3（列表在左侧，x 较小）
-    for (const h of document.querySelectorAll('h3.fullName')) {
-      const t = clean(h.textContent);
-      if (allowed(t) && !h.closest('a.ListItem-button')) return t;
+    // 以 URL hash 的会话标识为准（页眉标题元素结构不稳定）
+    for (const c of chatItems()) {
+      if (c.peer && location.hash === c.peer) return c.title;
     }
     return '';
   }
@@ -94,6 +94,7 @@
 
   async function harvest(chat, sendLast) {
     const msgs = extractMessages(chat);
+    console.log('[webmon] 提取', chat, msgs.length, '条');
     if (!msgs.length) return;
     if (!baselined.has(chat)) {
       // 首次打开：已有消息只记基线不发送；若因未读触发，补发最后 sendLast 条
@@ -126,6 +127,8 @@
         console.log('[webmon] 点开后当前群', openChatTitle() || '(未识别)');
       }
       await harvest(title, unread || 0);
+      const now = chatItems().find(c => c.title === title);
+      harvestedAt[title] = { text: now ? now.text : '', at: Date.now() };
     }
     busy = false;
   }
@@ -140,7 +143,9 @@
       chatState[c.title] = { text: c.text, unread: c.unread };
       if (openChatTitle() === c.title) {
         harvest(c.title, 0);           // 正在打开的群：直接提取新消息
-      } else if (c.unread > 0 || changed) {
+      } else if ((c.unread > 0 || changed) &&
+                 !(harvestedAt[c.title] && harvestedAt[c.title].text === c.text &&
+                   Date.now() - harvestedAt[c.title].at < 120000)) {
         if (!queue.some(q => q.title === c.title)) queue.push({ title: c.title, unread: c.unread });
       }
     }
