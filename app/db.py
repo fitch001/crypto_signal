@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS signals(
   entry TEXT, sl REAL, tp TEXT, raw_text TEXT,
   signal_time REAL, created_at REAL,
   dismissed INTEGER DEFAULT 0, remove_reason TEXT,
-  price REAL, dist_pct REAL, verify TEXT,
+  price REAL, dist_pct REAL, verify TEXT, price_source TEXT,
   analysis TEXT, analysis_status TEXT DEFAULT 'pending',
   was_untriggered INTEGER DEFAULT 0
 );
@@ -30,6 +30,9 @@ def conn():
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        cols = {r[1] for r in _conn.execute("PRAGMA table_info(signals)")}
+        if "price_source" not in cols:   # migrate pre-v3.9 databases
+            _conn.execute("ALTER TABLE signals ADD COLUMN price_source TEXT")
         _conn.commit()
     return _conn
 

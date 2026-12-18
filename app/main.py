@@ -3,7 +3,7 @@ import asyncio, hashlib, json, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from . import binance, config, db, kol, llm, notify, state, tg
+from . import binance, config, db, feed, kol, llm, notify, state, tg
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
@@ -13,11 +13,12 @@ async def verify_signal(sid):
     if not sig:
         return
     cfg = config.load()
-    prices = await binance.fetch_prices([sig.get("coin")], cfg.get("proxy", ""))
-    price = prices.get(sig.get("coin"))
+    prices = await binance.fetch_prices_with_source(
+        [sig.get("coin")], cfg.get("proxy", ""))
+    price, source = prices.get(sig.get("coin"), (None, None))
     dist, verify, remove, was = binance.evaluate(sig, price)
     fields = {"price": price, "dist_pct": dist, "verify": verify,
-              "was_untriggered": was}
+              "price_source": source, "was_untriggered": was}
     if remove:
         fields.update(dismissed=1, remove_reason=remove)
     db.update(sid, **fields)
@@ -65,20 +66,21 @@ async def on_new(sid):
 
 
 async def refresh_prices():
-    """Refresh Binance prices for all board signals + lifecycle cleanup.
+    """Refresh prices (币安>欧易>Bitget) + lifecycle cleanup.
     Returns number of signals removed by lifecycle rules."""
     cfg = config.load()
     board = db.active_for_pricing()
     coins = sorted({s["coin"] for s in board if s.get("coin")})
     if not coins:
         return 0
-    prices = await binance.fetch_prices(coins, cfg.get("proxy", ""))
+    prices = await binance.fetch_prices_with_source(coins,
+                                                    cfg.get("proxy", ""))
     removed = 0
     for sig in board:
-        price = prices.get(sig.get("coin"))
+        price, source = prices.get(sig.get("coin"), (None, None))
         dist, verify, remove, was = binance.evaluate(sig, price)
         fields = {"price": price, "dist_pct": dist, "verify": verify,
-                  "was_untriggered": was}
+                  "price_source": source, "was_untriggered": was}
         if remove:
             fields.update(dismissed=1, remove_reason=remove)
             removed += 1
@@ -96,11 +98,49 @@ async def price_loop():
             pass
 
 
+# 行情流下板确认：同一移除原因连续两次刷价（≥1 秒间隔）都成立才下板，
+# 避免单笔插针抖动误判；20 秒 REST 轮询仍作兜底对账。
+_feed_remove_streak = {}
+
+
+async def on_feed_prices(prices):
+    """行情流刷价（≤1 次/秒）：更新现价/距入场/核验并广播前端逐秒跳动。"""
+    board = [s for s in db.active_for_pricing() if s.get("coin") in prices]
+    updates, removed = [], []
+    for sig in board:
+        price = prices[sig["coin"]]
+        dist, verify, remove, was = binance.evaluate(sig, price)
+        fields = {"price": price, "dist_pct": dist, "verify": verify,
+                  "price_source": "币安", "was_untriggered": was}
+        if remove:
+            streak = _feed_remove_streak.get(sig["id"], (None, 0))
+            streak = (remove, streak[1] + 1) if streak[0] == remove \
+                else (remove, 1)
+            _feed_remove_streak[sig["id"]] = streak
+            if streak[1] >= 2:
+                fields.update(dismissed=1, remove_reason=remove)
+                removed.append(sig["id"])
+                _feed_remove_streak.pop(sig["id"], None)
+            else:
+                verify = "已核验"   # 待确认，先不显示已触发/已过止损
+                fields["verify"] = verify
+        else:
+            _feed_remove_streak.pop(sig["id"], None)
+        if sig.get("price") != price or removed and sig["id"] in removed:
+            db.update(sig["id"], **fields)
+        updates.append({"id": sig["id"], "price": price,
+                        "dist_pct": dist, "verify": verify,
+                        "price_source": "币安"})
+    if updates:
+        state.broadcast("prices", {"updates": updates, "removed": removed})
+
+
 @asynccontextmanager
 async def lifespan(app):
     tasks = [asyncio.create_task(tg.run(on_new)),
              asyncio.create_task(kol.run(on_new)),
-             asyncio.create_task(price_loop())]
+             asyncio.create_task(price_loop()),
+             asyncio.create_task(feed.PriceFeed(on_feed_prices).run())]
     yield
     for t in tasks:
         t.cancel()

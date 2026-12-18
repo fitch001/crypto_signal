@@ -54,7 +54,7 @@ def _signal_text(sig):
              f"入场：{sig.get('entry') or '未提供'}",
              f"止损：{sig.get('sl') or '未提供'}",
              f"止盈：{sig.get('tp') or '未提供'}",
-             f"币安现价：{sig.get('price') if sig.get('price') is not None else '无核验'}",
+             f"{sig.get('price_source') or '币安'}现价：{sig.get('price') if sig.get('price') is not None else '无核验'}",
              f"距最近入场：{sig['dist_pct']:.2f}%" if sig.get("dist_pct") is not None else "距入场：未知"]
     if sig.get("raw_text"):
         lines.append("原文：" + sig["raw_text"][:800])

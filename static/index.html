@@ -71,7 +71,8 @@ table.kv td:first-child{color:#8a94a6;width:150px}
 .time{margin-left:auto;color:#8a94a6;font-size:12.5px}
 .ctx{background:#fafbfc;border:1px solid #eef0f3;border-radius:6px;padding:9px 12px;font-size:13px;white-space:pre-wrap;word-break:break-word;margin:10px 0;color:#3d4654;line-height:1.6}
 .levels{display:flex;gap:18px;flex-wrap:wrap;font-size:13.5px;color:#5f6878}
-.levels b{color:#1f2329}.levels .price b{color:#d48806}
+.levels b{color:#1f2329}.levels .price b{color:#d48806;transition:color .3s}
+.levels .price b.up{color:#cf1322}.levels .price b.down{color:#389e0d}
 .analysis{margin-top:10px;border-top:1px dashed #e4e7ed;padding-top:10px;font-size:13.5px;line-height:1.7;color:#3d4654}
 .card .ops{margin-top:12px;display:flex;gap:8px}
 .empty{color:#8a94a6;padding:36px;text-align:center;border:1px dashed #d9dee6;border-radius:8px;background:#fff}
@@ -136,6 +137,7 @@ textarea{min-height:150px;line-height:1.6}
     <span class="pill" id="pill-tg"><i></i>TG 连接中…</span>
     <span class="pill" id="pill-kol"><i></i>观潮 连接中…</span>
     <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
+    <span class="pill" id="pill-feed"><i></i>行情流…</span>
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
     <button class="btn ghost" id="infeasible-btn" onclick="removeInfeasible()">移除不可行</button>
@@ -298,8 +300,8 @@ function card(s){
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
  <div class="levels"><span>入场 <b>${fmt(s.entry)}</b></span><span>止损 <b>${fmt(s.sl)}</b></span>
  <span>止盈 <b>${fmt(s.tp)}</b></span>
- <span class="price">币安现价 <b>${s.price!=null?s.price:'—'}</b></span>
- <span>${dist} ${esc(s.verify||'')}</span></div>
+ <span class="price"><span data-source-for="${s.id}">${esc(s.price_source||'币安')}</span>现价 <b data-price-for="${s.id}">${s.price!=null?s.price:'—'}</b></span>
+ <span data-dist-for="${s.id}">${dist} ${esc(s.verify||'')}</span></div>
  ${analysisHtml(s)}
  <div class="ops">
  <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
@@ -355,12 +357,12 @@ function renderOverview(){
  for(const k of['tg','kol']){
   const st=STATUS[k]||{};
   $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
- $('status-table').innerHTML=['tg','kol'].map(k=>{
+ $('status-table').innerHTML=['tg','kol','feed'].map(k=>{
   const st=STATUS[k]||{};const ok=st.state=='已连接';
-  return `<tr><td>${k=='tg'?'Telegram 监听':'观潮轮询'}</td>
+  return `<tr><td>${k=='tg'?'Telegram 监听':k=='kol'?'观潮轮询':'币安行情流'}</td>
   <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
-  <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('');
+  <td style="color:#8a94a6;width:180px">${k=='feed'?('订阅 '+(st.symbols||0)+' 个币种 · 最新价'):(st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号')}</td></tr>`;}).join('');
  const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};
  const reasons=Object.entries(dg.reject_reasons||{}).sort((a,b)=>b[1]-a[1])
@@ -399,6 +401,10 @@ async function refresh(){
  pr.className='pill '+(rec.mode=='ai'?'ok':'bad');
  pr.title=rec.detail||'';
  pr.innerHTML=`<i></i>${esc(rec.label||'识别模式未知')}`;
+ const fd=STATUS.feed||{};const pf=$('pill-feed');
+ pf.className='pill '+(fd.connected?'ok':fd.state=='待订阅'?'':'bad');
+ pf.title=fd.detail||'';
+ pf.innerHTML=`<i></i>行情流 ${esc(fd.state||'未知')}${fd.connected?' · '+fd.symbols+' 币':''}`;
  if(VIEW=='overview')renderOverview();
  if(['all','tg','kol'].includes(VIEW))renderList();
  updateBatchBar();}
@@ -461,7 +467,7 @@ async function openChat(id){
  $('chat-title').textContent='AI 对话 · '+(s.coin||'')+' '+(s.direction=='long'?'做多':s.direction=='short'?'做空':'');
  $('chat-sig').innerHTML=
   `<b>${esc(s.source_name||'')}</b> · 入场 ${fmt(s.entry)} · 止损 ${fmt(s.sl)} · 止盈 ${fmt(s.tp)}
-   · 币安现价 ${s.price!=null?s.price:'—'}${s.dist_pct!=null?'（距入场 '+s.dist_pct.toFixed(2)+'%）':''}
+   · ${esc(s.price_source||'币安')}现价 ${s.price!=null?s.price:'—'}${s.dist_pct!=null?'（距入场 '+s.dist_pct.toFixed(2)+'%）':''}
    ${s.raw_text?'<div class="ctx" style="margin:8px 0 0">'+esc(s.raw_text)+'</div>':''}
    ${analysisHtml(s)}`;
  if(!d.llm_configured)
@@ -530,6 +536,34 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
   $('msg').textContent='连接成功，拉到 '+r.models.length+' 个模型，点模型框下拉选择后保存。';}
  else $('msg').textContent='连接失败：'+(r.error||'');}
 refresh();setInterval(refresh,30000);
+/* ===== 行情流逐秒价格（节流渲染：每秒最多刷一次 DOM） ===== */
+let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_REMOVED=false;
+function applyPrices(){
+ PRICE_TIMER=null;
+ const q=PRICE_QUEUE;PRICE_QUEUE={};
+ for(const id in q){
+  const u=q[id];const sig=SIGNALS.find(x=>x.id==id);
+  const prev=sig?sig.price:null;
+  if(sig){sig.price=u.price;sig.dist_pct=u.dist_pct;sig.verify=u.verify;sig.price_source=u.price_source;}
+  document.querySelectorAll(`[data-price-for="${CSS.escape(id)}"]`).forEach(el=>{
+   el.textContent=u.price!=null?u.price:'—';
+   if(prev!=null&&u.price!=null&&u.price!=prev){
+    el.classList.remove('up','down');void el.offsetWidth;
+    el.classList.add(u.price>prev?'up':'down');
+    setTimeout(()=>el.classList.remove('up','down'),700);}});
+  document.querySelectorAll(`[data-source-for="${CSS.escape(id)}"]`).forEach(el=>{
+   el.textContent=u.price_source||'币安';});
+  document.querySelectorAll(`[data-dist-for="${CSS.escape(id)}"]`).forEach(el=>{
+   const d=u.dist_pct!=null?`距入场 ${u.dist_pct>0?'+':''}${u.dist_pct.toFixed(2)}%`:'';
+   el.textContent=d+' '+(u.verify||'');});}
+ if(PRICE_REMOVED){PRICE_REMOVED=false;refresh();}}
+function onPrices(e){
+ try{const d=JSON.parse(e.data);
+  (d.updates||[]).forEach(u=>PRICE_QUEUE[u.id]=u);
+  if(d.removed&&d.removed.length)PRICE_REMOVED=true;
+  if(!PRICE_TIMER)PRICE_TIMER=setTimeout(applyPrices,1000);
+ }catch(_){}}
 const es=new EventSource('/api/events');es.addEventListener('new',refresh);
 es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);
+es.addEventListener('prices',onPrices);
 </script></body></html>

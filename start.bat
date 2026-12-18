@@ -10,7 +10,7 @@ if not exist venv (
     exit /b 1
   )
 )
-venv\Scripts\python -c "import fastapi, uvicorn, httpx, telethon, pystray, PIL, windows_toasts" >nul 2>nul
+venv\Scripts\python -c "import fastapi, uvicorn, httpx, telethon, websockets, pystray, PIL, windows_toasts" >nul 2>nul
 if errorlevel 1 (
   echo 安装依赖中，请稍等...
   venv\Scripts\python -m pip install -r requirements.txt

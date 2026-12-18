@@ -2,7 +2,7 @@
 import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app import binance, config, db, kol, llm, notify, state, tg, tray
+from app import binance, config, db, feed, kol, llm, notify, state, tg, tray
 from app.parser import candidate_reason, is_signal_candidate, parse
 
 # 1) parser
@@ -569,6 +569,153 @@ db.clear_board()
 assert db.board() == []
 print("remove infeasible ok")
 
+
+# 10d) binance price feed: desired map (multiplier coins), tick parsing,
+#      dynamic subscribe/unsubscribe, reconnect, empty board idle
+assert feed.desired_map([{"coin": "BTC"}, {"coin": "PEPE"},
+                         {"coin": "XAU"}, {"coin": "BTC"}]) == \
+    {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
+assert feed.streams_for({"BTCUSDT"}) == ["btcusdt@miniTicker"]
+_sm = {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
+assert feed.parse_message(
+    '{"e":"24hrMiniTicker","s":"BTCUSDT","c":"46000.5"}', _sm) == \
+    {"BTC": 46000.5}
+assert feed.parse_message(
+    {"stream": "1000pepeusdt@miniTicker",
+     "data": {"s": "1000PEPEUSDT", "c": "12.5"}}, _sm) == {"PEPE": 0.0125}
+assert feed.parse_message('{"result":null,"id":1}', _sm) == {}
+assert feed.parse_message("not json", _sm) == {}
+
+class _FakeWS:
+    """Injectable fake connection: queue of frames, records sends."""
+    def __init__(self, frames):
+        self.frames = list(frames); self.sent = []
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): return False
+    async def send(self, raw): self.sent.append(json.loads(raw))
+    def __aiter__(self): return self
+    async def __anext__(self):
+        if self.frames:
+            f = self.frames.pop(0)
+            if isinstance(f, Exception): raise f
+            return f
+        await asyncio.sleep(3600)
+
+async def _feed_scenario():
+    got = []
+    async def on_prices(prices): got.append(dict(prices))
+    board = [{"coin": "BTC"}]
+    ws1 = _FakeWS(['{"s":"BTCUSDT","c":"46000"}',
+                   ConnectionError("drop")])
+    ws2 = _FakeWS(['{"s":"BTCUSDT","c":"46100"}',
+                   '{"s":"ETHUSDT","c":"1500"}'])
+    conns = [ws1, ws2]
+    async def factory(proxy):
+        if conns: return conns.pop(0)
+        raise ConnectionError("still down")
+    pf = feed.PriceFeed(on_prices, connect_factory=factory,
+                        desired_provider=lambda: feed.desired_map(board),
+                        proxy_provider=lambda: "")
+    task = asyncio.create_task(pf.run())
+    await asyncio.sleep(0.3)
+    assert ws1.sent and ws1.sent[0]["method"] == "SUBSCRIBE"
+    assert ws1.sent[0]["params"] == ["btcusdt@miniTicker"], ws1.sent
+    assert got and got[0] == {"BTC": 46000.0}, got      # flushed on drop
+    # reconnect after backoff(1s): resubscribe current board
+    await asyncio.sleep(1.6)
+    assert ws2.sent and ws2.sent[0]["method"] == "SUBSCRIBE", ws2.sent
+    assert ws2.sent[0]["params"] == ["btcusdt@miniTicker"], ws2.sent
+    board.append({"coin": "ETH"})                        # new coin on board
+    await asyncio.sleep(2.2)   # watch tick -> diff subscribe
+    methods = [(m["method"], tuple(m["params"])) for m in ws2.sent]
+    assert ("SUBSCRIBE", ("ethusdt@miniTicker",)) in methods, methods
+    assert state.status["feed"]["connected"] is True
+    assert state.status["feed"]["symbols"] == 2
+    board.remove({"coin": "BTC"})                        # coin leaves board
+    await asyncio.sleep(2.2)
+    methods = [(m["method"], tuple(m["params"])) for m in ws2.sent]
+    assert ("UNSUBSCRIBE", ("btcusdt@miniTicker",)) in methods, methods
+    board.clear()                                        # empty: idle
+    await asyncio.sleep(2.2)
+    assert state.status["feed"]["state"] == "待订阅", state.status["feed"]
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+asyncio.run(_feed_scenario())
+print("price feed ok")
+
+# 10e) feed price flush: updates board + broadcast; removal needs 2 ticks
+assert db.insert({"id": "tg:feed:1", "source": "tg", "source_name": "测试",
+                  "coin": "BTC", "direction": "long", "entry": [45000],
+                  "sl": 44000, "tp": [47500], "signal_time": now})
+_q = state.subscribe()
+asyncio.run(app_main.on_feed_prices({"BTC": 46000.0}))
+_msg = _q.get_nowait()
+assert _msg["event"] == "prices"
+assert _msg["data"]["updates"][0]["price"] == 46000.0
+assert db.get("tg:feed:1")["price"] == 46000.0
+# first tick through stop: not yet removed (anti-jitter confirmation)
+asyncio.run(app_main.on_feed_prices({"BTC": 43900.0}))
+assert db.get("tg:feed:1")["dismissed"] == 0
+# price recovers: streak resets
+asyncio.run(app_main.on_feed_prices({"BTC": 45500.0}))
+asyncio.run(app_main.on_feed_prices({"BTC": 43900.0}))
+assert db.get("tg:feed:1")["dismissed"] == 0
+# second consecutive tick through stop: removed + broadcast
+asyncio.run(app_main.on_feed_prices({"BTC": 43800.0}))
+assert db.get("tg:feed:1")["dismissed"] == 1
+assert db.get("tg:feed:1")["remove_reason"] == "stopped"
+state.unsubscribe(_q)
+print("feed flush ok")
+
+
+# 10f) price source priority 币安 > 欧易 > Bitget (mock three venues)
+import httpx as _httpx
+_calls = []
+def _venue_handler(request):
+    host, q = request.url.host, dict(request.url.params)
+    _calls.append((host, q.get("symbol") or q.get("instId")))
+    if host == "fapi.binance.com":
+        if q["symbol"] == "BTCUSDT":
+            return _httpx.Response(200, json={"price": "46000"})
+        if q["symbol"] == "1000PEPEUSDT":
+            return _httpx.Response(200, json={"price": "12.5"})
+        return _httpx.Response(400, json={"code": -1121,
+                                          "msg": "Invalid symbol."})
+    if host == "www.okx.com":
+        if q["instId"] == "ONLYOKX-USDT-SWAP":
+            return _httpx.Response(200, json={
+                "code": "0", "data": [{"last": "3.21"}]})
+        if q["instId"] == "BTC-USDT-SWAP":
+            return _httpx.Response(200, json={
+                "code": "0", "data": [{"last": "99999"}]})  # must not win
+        return _httpx.Response(200, json={"code": "51001", "data": []})
+    if host == "api.bitget.com":
+        if q["symbol"] == "ONLYBGUSDT":
+            return _httpx.Response(200, json={
+                "code": "00000", "data": [{"lastPr": "7.65"}]})
+        return _httpx.Response(400, json={"code": "40034", "data": []})
+    return _httpx.Response(404)
+_got = asyncio.run(binance.fetch_prices_with_source(
+    ["BTC", "PEPE", "ONLYOKX", "ONLYBG", "NOWHERE", "XAU"],
+    transport=_httpx.MockTransport(_venue_handler)))
+assert _got["BTC"] == (46000.0, "币安"), _got          # binance priority
+assert _got["PEPE"] == (0.0125, "币安"), _got          # multiplier divided
+assert _got["ONLYOKX"] == (3.21, "欧易"), _got         # binance miss -> okx
+assert _got["ONLYBG"] == (7.65, "Bitget"), _got        # okx miss -> bitget
+assert _got["NOWHERE"] == (None, None), _got           # all miss: 无核验
+assert _got["XAU"] == (None, None), _got
+assert ("www.okx.com", "BTC-USDT-SWAP") not in _calls  # no needless fallback
+assert binance.candidates("PEPE")["欧易"] == \
+    [("PEPE-USDT-SWAP", 1), ("1000PEPE-USDT-SWAP", 1000)]
+# feed subscribes only binance/unknown-source coins, not okx/bitget ones
+assert feed.desired_map([{"coin": "BTC", "price_source": "币安"},
+                         {"coin": "ONLYOKX", "price_source": "欧易"},
+                         {"coin": "ONLYBG", "price_source": "Bitget"},
+                         {"coin": "ETH", "price_source": None}]) == \
+    {"BTCUSDT": [("BTC", 1)], "ETHUSDT": [("ETH", 1)]}
+print("price source priority ok")
+
 # 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
@@ -587,5 +734,11 @@ assert "deleteSelected" in html and "/api/dismiss-batch" in html
 assert 'id="sel-del-btn" onclick="deleteSelected()" disabled' in html
 assert "infeasible-btn" in html and "removeInfeasible" in html
 assert "/api/dismiss-infeasible" in html and "移除不可行" in html
+# price feed hooks: pill, per-card price/dist anchors, throttled renderer
+assert "pill-feed" in html and "行情流" in html
+assert "data-price-for" in html and "data-dist-for" in html
+assert "onPrices" in html and "applyPrices" in html
+assert "addEventListener('prices'" in html
+assert "data-source-for" in html and "price_source" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")
