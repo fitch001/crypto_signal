@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.5.0
+// @version      0.6.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -115,6 +115,7 @@
   async function processQueue() {
     if (busy) return;
     busy = true;
+    try {
     while (queue.length) {
       const { title, unread } = queue.shift();
       const it = chatItems().find(c => c.title === title);
@@ -123,7 +124,7 @@
         console.log('[webmon] 点开', title, it.peer);
         const target = it.item.querySelector('.info') || it.item;
         for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-          target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+          target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
         }
         it.item.click();
         if (it.peer && location.hash !== it.peer) location.hash = it.peer;
@@ -134,6 +135,7 @@
       const now = chatItems().find(c => c.title === title);
       harvestedAt[title] = { text: now ? now.text : '', at: Date.now() };
     }
+    } catch (e) { console.log('[webmon] 处理出错', e); }
     busy = false;
   }
 
