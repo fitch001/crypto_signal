@@ -485,6 +485,12 @@ async def get_settings():
     cfg = config.load()
     for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password"):
         cfg[k] = "********" if cfg.get(k) else ""
+    # v4.16: 旧 config.json 里的旧分析提示词不自动覆盖，设置页
+    # 提供「恢复默认提示词（V2）」一键换新；这里下发默认文本与
+    # 当前是否已是默认，供前端提示。
+    cfg["default_llm_prompt"] = config.DEFAULT_PROMPT
+    cfg["llm_prompt_is_default"] = \
+        cfg.get("llm_prompt") == config.DEFAULT_PROMPT
     return cfg
 
 

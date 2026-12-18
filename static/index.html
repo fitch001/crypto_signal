@@ -312,6 +312,8 @@ textarea{min-height:150px;line-height:1.6}
           <option value="long">只看做多</option><option value="short">只看做空</option></select>
         <select id="f-verdict" onchange="renderList()"><option value="">全部结论</option>
           <option>可行</option><option>谨慎可行</option><option>不可行</option></select>
+        <select id="f-sort" onchange="renderList()"><option value="">默认排序</option>
+          <option value="score">按评分从高到低</option></select>
         <span style="color:#8a94a6;font-size:12.5px" id="list-count"></span>
       </div>
       <div id="signal-list"></div>
@@ -374,7 +376,14 @@ textarea{min-height:150px;line-height:1.6}
       <label>AI 语义识别</label><select id="llm_semantic_enabled"><option value="true">开（大模型判断 TG 消息是否有效开单）</option><option value="false">关（正则识别）</option></select>
       <div class="hint" id="recognizer-hint">开启后 TG 消息先宽松预筛，再由大模型语义识别：平仓播报/战绩/分析/广告/闲聊判无效不上板，有效开单抽取点位上板。未配置大模型接口时自动回退正则识别，顶部状态条会明示当前模式。识别会逐条调用大模型接口（交流群闲聊仍由严格预筛挡下，不逐条调用）。</div>
       <label>识别提示词</label><textarea id="llm_recognize_prompt"></textarea>
-      <label>分析提示词</label><textarea id="llm_prompt"></textarea>
+      <label>分析提示词</label><div>
+        <textarea id="llm_prompt"></textarea>
+        <div class="row" style="margin-top:6px">
+          <button class="btn ghost small" onclick="restoreDefaultPrompt()">恢复默认提示词（V2）</button>
+          <span class="hint" id="prompt-hint" style="margin:0"></span>
+        </div>
+        <div class="hint">v4.16 起默认分析提示词升级为 V2 框架（评分/置信度/入场状态/强制否决），分析时自动附多周期指标、资金费率与 OI 数据。你已保存的旧提示词不会被自动覆盖，点「恢复默认提示词（V2）」换新后记得保存设置。</div>
+      </div>
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
       <label>弹窗范围</label><select id="notify_mode">
@@ -459,11 +468,27 @@ function analysisHtml(s){
  if(a.error)return `<div class="analysis">AI 分析失败：${esc(a.error)}</div>`;
  if(a.raw)return `<div class="analysis">${esc(a.raw)}</div>`;
  const vc=a.verdict=='可行'?'good':a.verdict=='不可行'?'bad':'mid';
- let extra=[];if(a.suggested_sl)extra.push('建议止损 '+a.suggested_sl);
- if(a.ref_tp)extra.push('参考目标 '+a.ref_tp);if(a.rr)extra.push('盈亏比 '+a.rr);
- return `<div class="analysis"><span class="tag ${vc}">${esc(a.side||'')} · ${esc(a.verdict||'')}</span>
+ let extra=[];if(a.suggested_entry)extra.push('建议入场 '+a.suggested_entry);
+ if(a.suggested_sl)extra.push('建议止损 '+a.suggested_sl);
+ if(a.ref_tp)extra.push('参考目标 '+a.ref_tp);
+ if(a.tp2)extra.push('TP2 '+a.tp2);if(a.tp3)extra.push('TP3 '+a.tp3);
+ if(a.rr)extra.push('盈亏比 '+a.rr+(a.rr_type?'（'+esc(a.rr_type)+'）':''));
+ /* v4.16 新字段：评分颜色分级 + 置信度/入场状态/市场状态，旧结果无则不显示 */
+ let meta='';
+ if(typeof a.score=='number'&&isFinite(a.score)){
+  const sc=a.score>=70?'good':a.score>=50?'mid':'bad';
+  meta+=` <span class="tag ${sc}" title="信号质量评分（100分制）">评分 ${a.score}</span>`;}
+ if(a.confidence)meta+=` <span class="tag src">置信度 ${esc(a.confidence)}</span>`;
+ if(a.entry_status&&a.entry_status!='未知'){
+  const ec=a.entry_status=='正常'?'good':a.entry_status=='已经失效'?'bad':'mid';
+  meta+=` <span class="tag ${ec}">入场 ${esc(a.entry_status)}</span>`;}
+ if(a.market_state&&a.market_state!='未知')
+  meta+=` <span class="tag src">${esc(a.market_state)}</span>`;
+ const flags=Array.isArray(a.analysis_flags)&&a.analysis_flags.length
+  ?'<br><span style="color:#8a94a6">数据限制：'+a.analysis_flags.map(esc).join('；')+'</span>':'';
+ return `<div class="analysis"><span class="tag ${vc}">${esc(a.side||'')} · ${esc(a.verdict||'')}</span>${meta}
  ${extra.length?'<span style="color:#8a94a6"> '+extra.join(' ｜ ')+'</span>':''}<br>${esc(a.reason||'')}
- ${a.risk?'<br>风险：'+esc(a.risk):''}</div>`;}
+ ${a.risk?'<br>风险：'+esc(a.risk):''}${flags}</div>`;}
 function card(s){
  const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
  const dist=typeof s.dist_pct=='number'&&isFinite(s.dist_pct)?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
@@ -492,7 +517,11 @@ function currentList(){ /* 当前页实际显示的信号（全选范围） */
  const fd=$('f-dir').value,fv=$('f-verdict').value;
  if(fd)list=list.filter(s=>s.direction==fd);
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
+ const fs=$('f-sort');if(fs&&fs.value=='score')
+  list=list.slice().sort((x,y)=>scoreOf(y)-scoreOf(x));
  return list;}
+function scoreOf(s){const v=s.analysis&&s.analysis.score;
+ return typeof v=='number'&&isFinite(v)?v:-1;}
 function updateBatchBar(){
  $('batch-bar').classList.toggle('on',!['settings','chart'].includes(VIEW));
  $('sel-count').textContent='已选 '+SELECTED.size+' 条';
@@ -710,7 +739,17 @@ async function sendChat(){
  CHAT_BUSY=false;$('chat-send').disabled=false;$('chatinput').focus();}
 /* ===== 设置 ===== */
 const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','llm_recognize_prompt','port','lan_password','log_retention_days'];
+let DEFAULT_LLM_PROMPT='';
+function restoreDefaultPrompt(){
+ if(!DEFAULT_LLM_PROMPT){toast('默认提示词尚未加载，稍后再试');return;}
+ if(!confirm('把分析提示词换成 v4.16 默认 V2 版？\n当前框里的内容会被替换，点「保存设置」后生效。'))return;
+ $('llm_prompt').value=DEFAULT_LLM_PROMPT;
+ $('prompt-hint').textContent='已填入 V2 默认版，点「保存设置」生效。';}
 async function loadSettings(){const c=await(await fetch('/api/settings')).json();
+ DEFAULT_LLM_PROMPT=c.default_llm_prompt||'';
+ const ph=$('prompt-hint');
+ if(ph)ph.textContent=c.llm_prompt_is_default
+  ?'当前已是 V2 默认版。':'当前是旧版/自定义提示词，可一键换 V2。';
  FIELDS.forEach(f=>$(f).value=c[f]??'');
  $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
  $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);

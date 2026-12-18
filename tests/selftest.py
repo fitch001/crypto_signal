@@ -2,7 +2,7 @@
 import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app import binance, chart, config, db, feed, kol, llm, logclean, notify, state, tg, tray
+from app import binance, chart, config, db, feed, indicators, kol, llm, logclean, notify, state, tg, tray
 from app.parser import candidate_reason, is_signal_candidate, parse
 
 # 1) parser
@@ -1437,4 +1437,86 @@ for _hook15 in ("initYZoom", "chart-ops-hint", "ctrlKey", "shiftKey",
     assert _hook15 in _html10, _hook15
 assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
+
+# v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
+assert state.VERSION == "4.16", state.VERSION
+_prompt = config.DEFAULT_PROMPT
+for _field in ("side", "market_state", "verdict", "score", "confidence",
+               "reason", "risk", "entry_status", "suggested_entry",
+               "suggested_sl", "ref_tp", "tp2", "tp3", "rr", "rr_type",
+               "analysis_flags"):
+    assert f'"{_field}"' in _prompt, _field
+for _kw in ("不得因为带单者", "强制否决",
+            "左侧", "右侧", "TP1", "不得虚构", "100分制"):
+    assert _kw in _prompt, _kw
+assert len(_prompt) < 3500, len(_prompt)  # 精简版, 非原文 6000+ 字
+# 指标逐值核对: 已知序列手算期望
+_closes = [float(i) for i in range(1, 61)]  # 1..60 线性上涨
+_ema = indicators.ema_values(_closes, 12)
+_k = 2 / 13
+_e = _closes[0]
+for _c in _closes[1:]:
+    _e = _c * _k + _e * (1 - _k)
+assert abs(_ema[-1] - _e) < 1e-12
+_up, _mid, _lo = indicators.bollinger_values(_closes, 20, 2)
+_w = _closes[-20:]
+_m = sum(_w) / 20
+_sd = (sum((x - _m) ** 2 for x in _w) / 20) ** 0.5  # 总体口径
+assert abs(_mid[-1] - _m) < 1e-12 and abs(_up[-1] - (_m + 2 * _sd)) < 1e-12
+assert indicators.rsi_values(_closes)[-1] == 100.0  # 全涨 Wilder RSI=100
+_flat = [100.0] * 60
+_dif, _dea, _hist = indicators.macd_values(_flat)
+assert abs(_dif[-1]) < 1e-12 and abs(_hist[-1]) < 1e-12
+_candles = [{"time": i, "open": c, "high": c + 1, "low": c - 1,
+             "close": c, "volume": 10.0} for i, c in enumerate(_closes)]
+assert abs(indicators.atr_values(_candles)[-1] - 2.0) < 1e-9  # TR 恒 2
+_summ = indicators.summarize(_candles)
+assert _summ["trend"].startswith("多头排列") and _summ["rsi"] == 100.0
+assert "RSI14 100" in indicators.format_summary("日线", _summ)
+# 无核验币种: 指标缺失说明, 不抛
+_ctx = asyncio.run(indicators.market_context(
+    {"coin": "FOO", "price_source": None}))
+assert "指标数据缺失" in _ctx
+# 分析结果归一化: 钳制/枚举降级/旧格式兼容
+_norm = llm._norm_analysis({"side": "左侧", "verdict": "可行", "score": 128,
+                            "confidence": "很高", "entry_status": "正常",
+                            "market_state": "上涨趋势", "rr": "1.8",
+                            "suggested_sl": "abc", "analysis_flags": "缺OI"})
+assert _norm["score"] == 100 and _norm["confidence"] is None
+assert _norm["rr"] == 1.8 and _norm["suggested_sl"] is None
+assert _norm["analysis_flags"] == ["缺OI"]
+assert llm._norm_analysis({"side": "右侧", "verdict": "谨慎可行",
+                           "reason": "旧格式"})["verdict"] == "谨慎可行"
+# analyze 全链路 mock: 指标文本进 user 消息, 新字段解析回
+import httpx as _httpx
+_seen = {}
+def _mock_llm(request):
+    _seen["body"] = json.loads(request.content)
+    return _httpx.Response(200, json={"choices": [{"message": {"content":
+        json.dumps({"side": "右侧", "market_state": "上涨趋势",
+                    "verdict": "可行", "score": 82, "confidence": "高",
+                    "reason": "顺势回踩", "risk": "跌破EMA65失效",
+                    "entry_status": "正常", "suggested_entry": None,
+                    "suggested_sl": 44000, "ref_tp": 47500, "tp2": 49000,
+                    "tp3": None, "rr": 2.5, "rr_type": "原始",
+                    "analysis_flags": []}, ensure_ascii=False)}}]})
+_cfg16 = {"llm_base_url": "http://mock/v1", "llm_model": "m",
+          "llm_api_key": "", "llm_prompt": config.DEFAULT_PROMPT,
+          "proxy": ""}
+_res16 = asyncio.run(llm.analyze(
+    _cfg16, {"coin": "FOO", "direction": "long", "entry": [100],
+             "sl": 95, "tp": [115], "price": 101, "price_source": None,
+             "dist_pct": 1.0, "source_name": "mock", "raw_text": "x"},
+    transport=_httpx.MockTransport(_mock_llm)))
+assert _res16["score"] == 82 and _res16["entry_status"] == "正常"
+_user_msg = _seen["body"]["messages"][1]["content"]
+assert "【指标数据】" in _user_msg and "指标数据缺失" in _user_msg
+assert _seen["body"]["messages"][0]["content"] == config.DEFAULT_PROMPT
+# 前端 hooks: 卡片新字段/评分排序/恢复默认按钮
+for _hook16 in ("评分 ", "置信度", "entry_status", "market_state",
+                "analysis_flags", "f-sort", "scoreOf",
+                "restoreDefaultPrompt", "恢复默认提示词（V2）",
+                "default_llm_prompt", "llm_prompt_is_default"):
+    assert _hook16 in _html10, _hook16
+print("v4.16 prompt V2 + indicators ok")
 print("ALL SELFTESTS PASSED")
