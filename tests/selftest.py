@@ -1327,4 +1327,77 @@ for _a, _b in (("{", "}"), ("(", ")"), ("[", "]")):
         (_a, _js10.count(_a), _b, _js10.count(_b))
 assert "safeCard" in _js10 and "refresh failed" in _js10
 print("v4.10 frontend syntax guard ok")
+
+# v4.11: technicalindicators 本地打包 + MACD 副图 hooks + 口径核对
+_static11 = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static")
+_lib11 = os.path.join(_static11, "technicalindicators.js")
+assert os.path.isfile(_lib11) and os.path.getsize(_lib11) > 40000
+_lib_src11 = open(_lib11, encoding="utf-8").read()
+assert "MIT License" in _lib_src11 and "Anand Aravindan" in _lib_src11
+assert "/static/technicalindicators.js" in _html10
+_main11 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "app", "main.py"), encoding="utf-8").read()
+assert '@app.get("/static/technicalindicators.js")' in _main11
+for _hook11 in ("study-macd", "macd-box", "macd-legend", "macd-wrap",
+                "ensureMacdChart", "setMacdData", "syncCrosshair",
+                "syncMacdRange", "macdCalc", "macdValues",
+                "bollingerCalc", "MACD(12,26,9)"):
+    assert _hook11 in _html10, _hook11
+assert "'macd'" in _html10.split("STUDY_KEYS=")[1].split(";")[0]
+if _node:
+    _ind11 = _html10.split("INDICATORS-BEGIN")[1].split("INDICATORS-END")[0]
+    _ind11 = _ind11.split("*/", 1)[1].rsplit("/*", 1)[0]
+    _js11 = """
+const fs=require('fs'),vm=require('vm');
+const s={console};s.window=s;vm.createContext(s);
+vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),s);
+const bollingerbands=s.bollingerbands, macd=s.macd;
+""" + _ind11 + """
+let seed=42;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;
+ return seed/2147483648;};
+const closes=[];let p=47890;
+for(let i=0;i<500;i++){p*=(1+(rnd()-0.495)*0.004);closes.push(p);}
+const bbLib=bollingerCalc(closes),bbHand=bollingerValues(closes,20,2);
+let bbDiff=0;for(let i=0;i<500;i++){if(bbHand.mid[i]==null)continue;
+ bbDiff=Math.max(bbDiff,Math.abs(bbLib.up[i]-bbHand.up[i]),
+  Math.abs(bbLib.mid[i]-bbHand.mid[i]),Math.abs(bbLib.lo[i]-bbHand.lo[i]));}
+const mLib=macdCalc(closes),mHand=macdValues(closes);
+let difTail=0,histTail=0;
+for(let i=400;i<500;i++){
+ difTail=Math.max(difTail,Math.abs(mLib.dif[i]-mHand.dif[i]));
+ histTail=Math.max(histTail,Math.abs(mLib.hist[i]-mHand.hist[i]));}
+console.log(JSON.stringify({bbDiff,difTail,histTail,
+ difNull24:mLib.dif[24],dif25:mLib.dif[25]!=null,
+ deaNull32:mLib.dea[32],dea33:mLib.dea[33]!=null,
+ histLast:mLib.hist[499],len:mLib.dif.length}));
+"""
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as _f:
+        _f.write(_js11); _path11 = _f.name
+    _out11 = subprocess.run([_node, _path11, _lib11],
+                            capture_output=True, text=True)
+    assert _out11.returncode == 0, _out11.stderr
+    _r11 = json.loads(_out11.stdout)
+    # 布林切库逐值一致; MACD 尾部与手写标准递推一致 (预热段除外)
+    assert _r11["bbDiff"] < 1e-9, _r11
+    assert _r11["difTail"] < 1e-6 and _r11["histTail"] < 1e-6, _r11
+    # 库版 MACD 对齐: DIF 自第 26 根 (idx25), DEA/HIST 自第 34 根 (idx33)
+    assert _r11["difNull24"] is None and _r11["dif25"], _r11
+    assert _r11["deaNull32"] is None and _r11["dea33"], _r11
+    assert _r11["len"] == 500 and _r11["histLast"] is not None, _r11
+    # 库缺失回退手写: 不加载库时 macdCalc/bollingerCalc 仍出数
+    _js11b = _ind11 + """
+const closes=Array.from({length:60},(_,i)=>100+Math.sin(i/5)*3+i*0.1);
+const m=macdCalc(closes),b=bollingerCalc(closes);
+console.log(JSON.stringify({dif:m.dif[59],hist:m.hist[59],mid:b.mid[59]}));
+"""
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as _f:
+        _f.write(_js11b); _path11b = _f.name
+    _out11b = subprocess.run([_node, _path11b], capture_output=True, text=True)
+    assert _out11b.returncode == 0, _out11b.stderr
+    _r11b = json.loads(_out11b.stdout)
+    assert all(v is not None for v in _r11b.values()), _r11b
+    print("v4.11 technicalindicators + MACD ok (node)")
+else:
+    print("node not found, v4.11 indicator check skipped")
 print("ALL SELFTESTS PASSED")

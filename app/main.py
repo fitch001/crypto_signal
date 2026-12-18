@@ -283,6 +283,13 @@ async def chart_lib():
                         media_type="application/javascript")
 
 
+@app.get("/static/technicalindicators.js")
+async def indicators_lib():
+    """本地打包的指标库（technicalindicators MIT，不走 CDN）。"""
+    return FileResponse(os.path.join(STATIC, "technicalindicators.js"),
+                        media_type="application/javascript")
+
+
 @app.get("/api/klines")
 async def klines(coin: str = "BTC", source: str = "币安",
                  interval: str = "15m"):
