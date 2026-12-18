@@ -1512,7 +1512,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.28", state.VERSION
+assert state.VERSION == "4.29", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",

@@ -202,6 +202,8 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#d1d4dc;
  font-size:13.5px;line-height:1.8;text-align:center;padding:30px;background:rgba(10,15,22,.93);z-index:6}
 #chart-hint.on{display:flex}
+#chart-hint.toast{align-items:flex-start;justify-content:center;pointer-events:none;background:none}
+#chart-hint.toast>div{margin-top:10px;padding:6px 14px;border-radius:8px;background:rgba(20,26,38,.88);border:1px solid rgba(240,185,11,.45);color:#f0d48a;font-size:13px}
 #chart-last-wrap{text-align:left;padding:2px 14px 2px 4px;border-right:1px solid var(--line);margin-right:2px;white-space:nowrap}
 #chart-last{font-size:21px;font-weight:700;color:var(--green);line-height:1.15;
  font-family:var(--mono);font-variant-numeric:tabular-nums}
@@ -1237,12 +1239,17 @@ function renderMacdLegend(){
   '<span class="dot" style="background:#f0b90b"></span>DEA '+f(m.dea[i])+'　'+
   'HIST <span style="color:'+((m.hist[i]||0)>=0?'#2ebd85':'#f6465d')+'">'+
   f(m.hist[i])+'</span>';}
-function chartHint(html,showRetry){
+function chartHint(html,showRetry,toast){
  const hint=$('chart-hint');
- if(!html){hint.classList.remove('on');hint.innerHTML='';return;}
+ if(!html&&hint.classList.contains('toast')&&Date.now()<(chartHint._until||0))return;
+ clearTimeout(chartHint._t);
+ if(!html){hint.classList.remove('on','toast');hint.innerHTML='';return;}
  hint.innerHTML='<div>'+html+(showRetry?
   '<br><button class="btn small" style="margin-top:12px" onclick="loadChart()">重试</button>':'')+'</div>';
- hint.classList.add('on');}
+ hint.classList.toggle('toast',!!toast);
+ hint.classList.add('on');
+ if(toast){chartHint._until=Date.now()+4000;
+  chartHint._t=setTimeout(()=>{chartHint._until=0;chartHint('');},4000);}}
 function setSeriesData(){
  const S=CHART.series,cd=CHART.candles;
  S.cs.setData(cd);
@@ -1334,7 +1341,7 @@ async function loadChart(silent){
  CHART.loading=true;
  const reqCoin=CHART.coin,reqSource=CHART.source,reqInterval=CHART.interval;
  $('chart-source').value=CHART.source;
- if(!silent)chartHint('K 线加载中…（直连'+esc(CHART.source)+'合约接口）',false);
+ if(!silent&&!$('chart-hint').classList.contains('toast'))chartHint('K 线加载中…（直连'+esc(CHART.source)+'合约接口）',false);
  /* 行情流额外订阅图表币种，tick 逐秒更新当前 K 线 */
  fetch('/api/chart-watch',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({coin:CHART.coin,source:CHART.source})}).catch(()=>{});
@@ -1363,13 +1370,13 @@ async function loadChart(silent){
    {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
   syncMacdRange();
   CHART.lastLoad=Date.now();
-  chartHint(fallbackHint,false);
+  chartHint(fallbackHint,false,!!fallbackHint);
  }catch(e){
   if(e.message!='__stale__'&&!silent&&reqCoin==CHART.coin)chartHint('图表数据没拉到：'+esc(e.message||e)+
    '<br>检查网络/代理是否放行'+esc(CHART.source)+'域名，或换一家交易所重试。',true);
  }
  CHART.loading=false;
- if(CHART.pending){CHART.pending=false;loadChart();}}
+ if(CHART.pending){CHART.pending=false;loadChart(true);}}
 function onChartTick(source,ticks){
  /* 行情流 tick 逐秒更新当前 K 线（新周期自动开新根） */
  if(VIEW!='chart'||!CHART.chart||!CHART.candles.length)return;
