@@ -410,7 +410,7 @@ function renderOverview(){
   $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
  const feedRows=['币安','欧易','Bitget'].map(src=>{
   const st=(STATUS.feeds||{})[src]||{};const ok=st.state=='已连接';
-  const note=ok?('订阅 '+(st.symbols||0)+' 个币种 · 最新价逐秒')
+  const note=ok?('订阅 '+(st.symbols||0)+' 个币种 · '+(st.ticks_per_min||0)+' tick/分'+(st.last_tick_at?' · 最近 '+ago(st.last_tick_at):' · 尚无 tick'))
     :st.state=='已断开'?'已断开，该家币种走 20 秒轮询兜底':'暂无该家负责的币种';
   return `<tr><td>${src}行情流</td>
   <td><span class="tag ${ok?'good':st.state=='待订阅'?'':'bad'}">${esc(st.state||'—')}</span>
@@ -796,7 +796,7 @@ function openChart(coin,source,id){
 setInterval(()=>{if(VIEW=='chart'&&CHART.inited
  &&Date.now()-CHART.lastLoad>60000)loadChart(true);},20000);
 refresh();setInterval(refresh,30000);
-/* ===== 行情流逐秒价格（节流渲染：每秒最多刷一次 DOM） ===== */
+/* ===== 行情流价格（节流渲染：200ms 最多刷一次 DOM） ===== */
 let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_REMOVED=false;
 function applyPrices(){
  PRICE_TIMER=null;
@@ -822,7 +822,7 @@ function onPrices(e){
   if(d.ticks)onChartTick(d.source,d.ticks);
   (d.updates||[]).forEach(u=>PRICE_QUEUE[u.id]=u);
   if(d.removed&&d.removed.length)PRICE_REMOVED=true;
-  if(!PRICE_TIMER)PRICE_TIMER=setTimeout(applyPrices,1000);
+  if(!PRICE_TIMER)PRICE_TIMER=setTimeout(applyPrices,200);
  }catch(_){}}
 const es=new EventSource('/api/events');es.addEventListener('new',refresh);
 es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);

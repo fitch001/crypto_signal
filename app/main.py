@@ -1,5 +1,5 @@
 """Local signal board: TG + 观潮 -> Binance verify -> LLM analysis -> web board."""
-import asyncio, hashlib, json, os
+import asyncio, time, hashlib, json, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -107,13 +107,15 @@ async def price_loop():
             pass
 
 
-# 行情流下板确认：同一移除原因连续两次刷价（≥1 秒间隔）都成立才下板，
-# 避免单笔插针抖动误判；20 秒 REST 轮询仍作兜底对账。
-_feed_remove_streak = {}
+# 行情流下板确认：同一移除原因持续成立且距首次≥1 秒才下板（刷价已
+# 提速到 200ms，不能再按次数计），避免单笔插针抖动误判；
+# 20 秒 REST 轮询仍作兜底对账。
+_feed_remove_streak = {}   # id -> (reason, first_monotonic)
+_feed_db_write = {}        # id -> last db write monotonic (写库节流 1s)
 
 
 async def on_feed_prices(prices, source="币安"):
-    """行情流刷价（≤1 次/秒）：更新现价/距入场/核验并广播前端逐秒跳动。
+    """行情流刷价（≤5 次/秒）：更新现价/距入场/核验并广播前端跳动。
 
     只刷归该家负责的信号（来源已确认是别家的不碰，防迁移瞬间旧流
     残余 tick 覆盖来源标注）。"""
@@ -127,11 +129,12 @@ async def on_feed_prices(prices, source="币安"):
         fields = {"price": price, "dist_pct": dist, "verify": verify,
                   "price_source": source, "was_untriggered": was}
         if remove:
-            streak = _feed_remove_streak.get(sig["id"], (None, 0))
-            streak = (remove, streak[1] + 1) if streak[0] == remove \
-                else (remove, 1)
-            _feed_remove_streak[sig["id"]] = streak
-            if streak[1] >= 2:
+            now = time.monotonic()
+            streak = _feed_remove_streak.get(sig["id"])
+            if not streak or streak[0] != remove:
+                streak = (remove, now)
+                _feed_remove_streak[sig["id"]] = streak
+            if now - streak[1] >= 1.0:
                 fields.update(dismissed=1, remove_reason=remove)
                 removed.append(sig["id"])
                 _feed_remove_streak.pop(sig["id"], None)
@@ -140,7 +143,11 @@ async def on_feed_prices(prices, source="币安"):
                 fields["verify"] = verify
         else:
             _feed_remove_streak.pop(sig["id"], None)
-        if sig.get("price") != price or removed and sig["id"] in removed:
+        # 广播 200ms 一刷，写库节流 1 秒（下板立即写）
+        now = time.monotonic()
+        if (sig["id"] in removed
+                or now - _feed_db_write.get(sig["id"], 0) >= 1.0):
+            _feed_db_write[sig["id"]] = now
             db.update(sig["id"], **fields)
         updates.append({"id": sig["id"], "price": price,
                         "dist_pct": dist, "verify": verify,

@@ -2,7 +2,9 @@
 
 All three venues stream latest-trade price, matching the REST
 verification口径 in binance.py:
-  币安  wss://fstream.binance.com/ws        <symbol>@miniTicker, field "c"
+  币安  wss://fstream.binance.com/ws        <symbol>@aggTrade, field "p"
+        (100ms 逐笔) + <symbol>@miniTicker, field "c" 兜底冷门币
+        (合约 miniTicker 官方 2s 一推, 单用它体感几秒一跳)
   欧易  wss://ws.okx.com:8443/ws/v5/public  tickers channel, field "last"
   Bitget wss://ws.bitget.com/v2/ws/public   ticker channel, field "lastPr"
 
@@ -25,7 +27,7 @@ import asyncio, json, logging, time
 from . import binance, config, db, state
 
 log = logging.getLogger("signal-app.feed")
-FLUSH_SECS = 1.0        # price flush to board/frontend at most 1/sec
+FLUSH_SECS = 0.2        # price flush to board/frontend at most 5/sec
 WATCH_SECS = 2.0        # desired-symbol re-check interval
 BACKOFF = (1, 2, 5, 10, 30)
 
@@ -67,10 +69,14 @@ def desired_map(board=None, source="币安", include_watch=False):
 
 
 def streams_for(symbols):
-    return [f"{s.lower()}@miniTicker" for s in sorted(symbols)]
+    # aggTrade 逐笔(100ms)为主; miniTicker(2s)双订兜底无成交冷门币
+    out = []
+    for s in sorted(symbols):
+        out += [f"{s.lower()}@aggTrade", f"{s.lower()}@miniTicker"]
+    return out
 
 
-def _ticks(sym, raw_price, sym_map, out):
+def _ticks(sym, raw_price, sym_map, out, kind="ticker"):
     if not sym or raw_price is None or sym not in sym_map:
         return
     try:
@@ -81,8 +87,9 @@ def _ticks(sym, raw_price, sym_map, out):
         return
     for coin, div, prio in sym_map[sym]:
         price = raw_price / div
-        if coin not in out or prio < out[coin][0]:
-            out[coin] = (prio, price)
+        if coin not in out or prio < out[coin][0] or \
+                (prio == out[coin][0] and kind == "aggTrade"):
+            out[coin] = (prio, price, kind)
 
 
 def parse_ticks(source, raw, sym_map):
@@ -101,7 +108,10 @@ def parse_ticks(source, raw, sym_map):
     out = {}
     if source == "币安":
         data = msg.get("data") if isinstance(msg.get("data"), dict) else msg
-        _ticks(data.get("s"), data.get("c"), sym_map, out)
+        if data.get("e") == "aggTrade" or "p" in data and "c" not in data:
+            _ticks(data.get("s"), data.get("p"), sym_map, out, "aggTrade")
+        else:
+            _ticks(data.get("s"), data.get("c"), sym_map, out)
     elif source == "欧易":
         for row in msg.get("data") or []:
             if isinstance(row, dict):
@@ -118,8 +128,8 @@ def parse_message(raw, sym_map):
     # sym_map entries may be (coin, divisor) pairs from older callers
     norm = {sym: [(c, d, i) for i, (c, d) in enumerate(entries)]
             for sym, entries in sym_map.items()}
-    return {coin: price for coin, (_p, price)
-            in parse_ticks("币安", raw, norm).items()}
+    return {coin: tick[1]
+            for coin, tick in parse_ticks("币安", raw, norm).items()}
 
 
 def _subscribe_payload(source, symbols, msg_id):
@@ -143,11 +153,30 @@ def _unsubscribe_payload(source, symbols, msg_id):
     return payload
 
 
+def _note_ticks(source, n, tick_times):
+    now = time.time()
+    tick_times.extend([now] * n)
+    cutoff = now - 60
+    while tick_times and tick_times[0] < cutoff:
+        tick_times.pop(0)
+    feeds = state.status.setdefault("feeds", {})
+    entry = feeds.setdefault(source, {})
+    entry["last_tick_at"] = int(now)
+    entry["ticks_per_min"] = len(tick_times)
+    venues = (state.status.get("feed") or {}).get("venues") or {}
+    if source in venues:
+        venues[source]["last_tick_at"] = int(now)
+        venues[source]["ticks_per_min"] = len(tick_times)
+
+
 def _set_feed(source, state_name, detail="", symbols=0):
     feeds = state.status.setdefault("feeds", {})
+    prev = feeds.get(source) or {}
     feeds[source] = {"state": state_name, "detail": detail,
                      "symbols": symbols,
-                     "connected": state_name == "已连接"}
+                     "connected": state_name == "已连接",
+                     "last_tick_at": prev.get("last_tick_at"),
+                     "ticks_per_min": prev.get("ticks_per_min", 0)}
     # 顶栏汇总（兼容旧 feed 字段）：任一家连上即 connected，symbols 求和
     total = sum(f.get("symbols", 0) for f in feeds.values())
     any_conn = any(f.get("connected") for f in feeds.values())
@@ -183,7 +212,9 @@ class VenueFeed:
             lambda: config.load().get("proxy", ""))
         self.ping_idle = VENUES[source]["ping_idle"] \
             if ping_idle is None else ping_idle
-        self._pending = {}                  # coin -> (priority, price)
+        self._pending = {}                  # coin -> (priority, price, kind)
+        self._last_agg = {}                 # coin -> monotonic of last aggTrade
+        self._tick_times = []               # monotonic times, last 60s
         self._last_flush = 0.0
         self._last_recv = 0.0
         self._msg_id = 0
@@ -218,7 +249,7 @@ class VenueFeed:
         pending, self._pending = self._pending, {}
         self._last_flush = now
         await self.on_prices(
-            {coin: price for coin, (_p, price) in pending.items()},
+            {coin: tick[1] for coin, tick in pending.items()},
             self.source)
 
     async def _session(self, ws, proxy):
@@ -235,11 +266,20 @@ class VenueFeed:
         async def recv_loop():
             async for raw in ws:
                 self._last_recv = time.monotonic()
-                for coin, tick in parse_ticks(
-                        self.source, raw, self._sym_map).items():
+                ticks = parse_ticks(self.source, raw, self._sym_map)
+                if ticks:
+                    _note_ticks(self.source, len(ticks), self._tick_times)
+                for coin, tick in ticks.items():
+                    kind = tick[2] if len(tick) > 2 else "ticker"
+                    if kind == "aggTrade":
+                        self._last_agg[coin] = self._last_recv
+                    elif self._last_recv - self._last_agg.get(coin, 0) < 5:
+                        continue  # aggTrade 新鲜时 miniTicker 旧价不覆盖
                     if coin not in self._pending or \
-                            tick[0] < self._pending[coin][0]:
-                        self._pending[coin] = tick
+                            tick[0] < self._pending[coin][0] or \
+                            (tick[0] == self._pending[coin][0]
+                             and kind == "aggTrade"):
+                        self._pending[coin] = (tick[0], tick[1], kind)
                 await self._flush()
 
         async def watch_loop():

@@ -578,7 +578,7 @@ assert feed.desired_map([{"coin": "BTC"}, {"coin": "PEPE"},
                          {"coin": "XAU"}, {"coin": "BTC"}]) == \
     {"BTCUSDT": [("BTC", 1, 0)], "1000PEPEUSDT": [("PEPE", 1000, 0)],
      "XAUUSDT": [("XAU", 1, 0)]}  # XAU subscribes like any coin
-assert feed.streams_for({"BTCUSDT"}) == ["btcusdt@miniTicker"]
+assert feed.streams_for({"BTCUSDT"}) == ["btcusdt@aggTrade", "btcusdt@miniTicker"]
 _sm = {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
 assert feed.parse_message(
     '{"e":"24hrMiniTicker","s":"BTCUSDT","c":"46000.5"}', _sm) == \
@@ -586,6 +586,10 @@ assert feed.parse_message(
 assert feed.parse_message(
     {"stream": "1000pepeusdt@miniTicker",
      "data": {"s": "1000PEPEUSDT", "c": "12.5"}}, _sm) == {"PEPE": 0.0125}
+assert feed.parse_message(
+    '{"e":"aggTrade","s":"BTCUSDT","p":"46001.5","q":"0.1"}', _sm) == \
+    {"BTC": 46001.5}   # aggTrade 逐笔价 p
+assert feed.FLUSH_SECS == 0.2
 assert feed.parse_message('{"result":null,"id":1}', _sm) == {}
 assert feed.parse_message("not json", _sm) == {}
 
@@ -622,22 +626,22 @@ async def _feed_scenario():
     task = asyncio.create_task(pf.run())
     await asyncio.sleep(0.3)
     assert ws1.sent and ws1.sent[0]["method"] == "SUBSCRIBE"
-    assert ws1.sent[0]["params"] == ["btcusdt@miniTicker"], ws1.sent
+    assert ws1.sent[0]["params"] == ["btcusdt@aggTrade", "btcusdt@miniTicker"], ws1.sent
     assert got and got[0] == {"BTC": 46000.0}, got      # flushed on drop
     # reconnect after backoff(1s): resubscribe current board
     await asyncio.sleep(1.6)
     assert ws2.sent and ws2.sent[0]["method"] == "SUBSCRIBE", ws2.sent
-    assert ws2.sent[0]["params"] == ["btcusdt@miniTicker"], ws2.sent
+    assert ws2.sent[0]["params"] == ["btcusdt@aggTrade", "btcusdt@miniTicker"], ws2.sent
     board.append({"coin": "ETH"})                        # new coin on board
     await asyncio.sleep(2.2)   # watch tick -> diff subscribe
     methods = [(m["method"], tuple(m["params"])) for m in ws2.sent]
-    assert ("SUBSCRIBE", ("ethusdt@miniTicker",)) in methods, methods
+    assert ("SUBSCRIBE", ("ethusdt@aggTrade", "ethusdt@miniTicker")) in methods, methods
     assert state.status["feed"]["connected"] is True
     assert state.status["feed"]["symbols"] == 2
     board.remove({"coin": "BTC"})                        # coin leaves board
     await asyncio.sleep(2.2)
     methods = [(m["method"], tuple(m["params"])) for m in ws2.sent]
-    assert ("UNSUBSCRIBE", ("btcusdt@miniTicker",)) in methods, methods
+    assert ("UNSUBSCRIBE", ("btcusdt@aggTrade", "btcusdt@miniTicker")) in methods, methods
     board.clear()                                        # empty: idle
     await asyncio.sleep(2.2)
     assert state.status["feed"]["state"] == "待订阅", state.status["feed"]
@@ -664,7 +668,12 @@ assert db.get("tg:feed:1")["dismissed"] == 0
 asyncio.run(app_main.on_feed_prices({"BTC": 45500.0}))
 asyncio.run(app_main.on_feed_prices({"BTC": 43900.0}))
 assert db.get("tg:feed:1")["dismissed"] == 0
-# second consecutive tick through stop: removed + broadcast
+# still through stop but <1s since first: not yet removed (anti-spike)
+asyncio.run(app_main.on_feed_prices({"BTC": 43800.0}))
+assert db.get("tg:feed:1")["dismissed"] == 0
+# sustained >=1s: removed + broadcast
+_r, _t0 = app_main._feed_remove_streak["tg:feed:1"]
+app_main._feed_remove_streak["tg:feed:1"] = (_r, _t0 - 1.1)
 asyncio.run(app_main.on_feed_prices({"BTC": 43800.0}))
 assert db.get("tg:feed:1")["dismissed"] == 1
 assert db.get("tg:feed:1")["remove_reason"] == "stopped"
@@ -791,7 +800,7 @@ _okx_map = {"ONLYOKX-USDT-SWAP": [("ONLYOKX", 1, 0)],
 assert feed.parse_ticks("欧易", json.dumps(
     {"arg": {"channel": "tickers", "instId": "ONLYOKX-USDT-SWAP"},
      "data": [{"instId": "ONLYOKX-USDT-SWAP", "last": "3.21"}]}),
-    _okx_map) == {"ONLYOKX": (0, 3.21)}
+    _okx_map) == {"ONLYOKX": (0, 3.21, "ticker")}
 assert feed.parse_ticks("欧易", '{"event":"subscribe","arg":{}}',
                         _okx_map) == {}
 assert feed.parse_ticks("欧易", "pong", _okx_map) == {}
@@ -801,7 +810,7 @@ assert feed.parse_ticks("Bitget", json.dumps(
      "arg": {"instType": "USDT-FUTURES", "channel": "ticker",
              "instId": "ONLYBGUSDT"},
      "data": [{"instId": "ONLYBGUSDT", "lastPr": "7.65"}]}),
-    _bg_map) == {"ONLYBG": (0, 7.65)}
+    _bg_map) == {"ONLYBG": (0, 7.65, "ticker")}
 assert feed.parse_ticks("Bitget", "pong", _bg_map) == {}
 
 class _FakeWS2(_FakeWS):
