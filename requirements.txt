@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+httpx
+telethon
+python-socks
+pystray; sys_platform == "win32"
+Pillow; sys_platform == "win32"
+windows-toasts; sys_platform == "win32"

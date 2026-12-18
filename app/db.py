@@ -1,0 +1,132 @@
+"""SQLite storage for signals + dedupe."""
+import json, os, sqlite3, threading, time
+from .config import DATA
+
+DB_PATH = os.path.join(DATA, "signals.db")
+_lock = threading.Lock()
+_conn = None
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS signals(
+  id TEXT PRIMARY KEY,
+  source TEXT, source_name TEXT, coin TEXT, direction TEXT,
+  entry TEXT, sl REAL, tp TEXT, raw_text TEXT,
+  signal_time REAL, created_at REAL,
+  dismissed INTEGER DEFAULT 0, remove_reason TEXT,
+  price REAL, dist_pct REAL, verify TEXT,
+  analysis TEXT, analysis_status TEXT DEFAULT 'pending',
+  was_untriggered INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chats(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  signal_id TEXT, role TEXT, content TEXT, created_at REAL
+);
+"""
+
+
+def conn():
+    global _conn
+    if _conn is None:
+        _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        _conn.row_factory = sqlite3.Row
+        _conn.executescript(SCHEMA)
+        _conn.commit()
+    return _conn
+
+
+def insert(sig: dict) -> bool:
+    """Insert if new. Returns True when newly inserted."""
+    with _lock:
+        c = conn()
+        cur = c.execute(
+            """INSERT OR IGNORE INTO signals
+               (id,source,source_name,coin,direction,entry,sl,tp,raw_text,
+                signal_time,created_at,analysis_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (sig["id"], sig["source"], sig.get("source_name"), sig.get("coin"),
+             sig.get("direction"), json.dumps(sig.get("entry") or []),
+             sig.get("sl"), json.dumps(sig.get("tp") or []),
+             sig.get("raw_text") or "", sig.get("signal_time") or time.time(),
+             time.time(), sig.get("analysis_status", "pending")))
+        c.commit()
+        return cur.rowcount > 0
+
+
+def supersede_kol(source_name, coin, direction, keep_id):
+    """Same KOL+coin+direction: keep only newest on board."""
+    with _lock:
+        c = conn()
+        c.execute("""UPDATE signals SET dismissed=1, remove_reason='superseded'
+                     WHERE source='kol' AND source_name=? AND coin=? AND direction=?
+                       AND id<>? AND dismissed=0""",
+                  (source_name, coin, direction, keep_id))
+        c.commit()
+
+
+def update(sid, **fields):
+    if not fields:
+        return
+    with _lock:
+        c = conn()
+        cols = ", ".join(f"{k}=?" for k in fields)
+        c.execute(f"UPDATE signals SET {cols} WHERE id=?",
+                  (*fields.values(), sid))
+        c.commit()
+
+
+def dismiss(sid, reason="manual"):
+    update(sid, dismissed=1, remove_reason=reason)
+
+
+def board(now=None):
+    now = now or time.time()
+    with _lock:
+        rows = conn().execute(
+            """SELECT * FROM signals WHERE dismissed=0 AND signal_time>?
+               ORDER BY signal_time DESC""", (now - 12 * 3600,)).fetchall()
+    return [_row(r) for r in rows]
+
+
+def active_for_pricing(now=None):
+    return board(now)
+
+
+def get(sid):
+    with _lock:
+        r = conn().execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone()
+    return _row(r) if r else None
+
+
+def _row(r):
+    d = dict(r)
+    d["entry"] = json.loads(d["entry"] or "[]")
+    d["tp"] = json.loads(d["tp"] or "[]")
+    if d.get("analysis"):
+        try:
+            d["analysis"] = json.loads(d["analysis"])
+        except Exception:
+            pass
+    return d
+
+
+def chat_list(sid):
+    with _lock:
+        rows = conn().execute(
+            "SELECT role, content, created_at FROM chats WHERE signal_id=? ORDER BY id",
+            (sid,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def chat_add(sid, role, content):
+    with _lock:
+        c = conn()
+        c.execute("INSERT INTO chats(signal_id,role,content,created_at) VALUES(?,?,?,?)",
+                  (sid, role, content, time.time()))
+        c.commit()
+
+
+def chat_clear(sid):
+    with _lock:
+        c = conn()
+        c.execute("DELETE FROM chats WHERE signal_id=?", (sid,))
+        c.commit()

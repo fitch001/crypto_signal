@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地信号看板</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;background:#f0f2f5;color:#1f2329;font-size:14px}
+a{color:#1668dc}
+/* ===== layout ===== */
+#app{display:flex;min-height:100vh}
+#sidebar{width:216px;flex:0 0 216px;background:#001529;color:#a6adb4;display:flex;flex-direction:column;position:fixed;top:0;bottom:0;left:0;z-index:20}
+#sidebar .logo{height:56px;display:flex;align-items:center;gap:10px;padding:0 18px;color:#fff;font-size:16px;font-weight:700;border-bottom:1px solid rgba(255,255,255,.08)}
+#sidebar .logo .dot{width:10px;height:10px;border-radius:50%;background:#52c41a;box-shadow:0 0 8px #52c41a}
+#sidebar nav{flex:1;padding:12px 0}
+#sidebar nav .grp{padding:10px 18px 4px;font-size:11px;letter-spacing:1px;color:#5c6b7a}
+#sidebar nav a{display:flex;align-items:center;gap:10px;padding:11px 18px;color:#a6adb4;text-decoration:none;cursor:pointer;border-left:3px solid transparent}
+#sidebar nav a:hover{color:#fff;background:rgba(255,255,255,.04)}
+#sidebar nav a.on{color:#fff;background:#1668dc;border-left-color:#69b1ff}
+#sidebar nav a .cnt{margin-left:auto;background:rgba(255,255,255,.14);color:#fff;border-radius:9px;padding:0 8px;font-size:12px;line-height:18px}
+#sidebar .foot{padding:12px 18px;font-size:12px;color:#5c6b7a;border-top:1px solid rgba(255,255,255,.08);line-height:1.9}
+#main{flex:1;margin-left:216px;display:flex;flex-direction:column;min-width:0}
+#topbar{height:56px;background:#fff;border-bottom:1px solid #e4e7ed;display:flex;align-items:center;gap:14px;padding:0 20px;position:sticky;top:0;z-index:15}
+#topbar h1{font-size:16px;margin:0;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#5f6878;background:#f5f7fa;border:1px solid #e4e7ed;border-radius:20px;padding:3px 12px}
+.pill i{width:8px;height:8px;border-radius:50%;background:#bfbfbf;display:inline-block}
+.pill.ok i{background:#52c41a}.pill.bad i{background:#ff4d4f}
+#topbar .sp{flex:1}
+.btn{background:#1668dc;color:#fff;border:1px solid #1668dc;border-radius:6px;padding:7px 16px;cursor:pointer;font-size:13.5px}
+.btn:hover{background:#0958d9}.btn:disabled{background:#a8c8f0;border-color:#a8c8f0;cursor:wait}
+.btn.ghost{background:#fff;color:#1f2329;border-color:#d9d9d9}.btn.ghost:hover{color:#1668dc;border-color:#1668dc}
+.btn.small{padding:4px 12px;font-size:12.5px}
+#content{padding:18px 20px 40px}
+.view{display:none}.view.on{display:block}
+/* ===== overview ===== */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px}
+.stat{background:#fff;border:1px solid #e4e7ed;border-radius:8px;padding:16px 18px}
+.stat .t{color:#8a94a6;font-size:13px}.stat .v{font-size:28px;font-weight:700;margin:4px 0 2px}
+.stat .d{font-size:12.5px;color:#8a94a6}
+.panel{background:#fff;border:1px solid #e4e7ed;border-radius:8px;padding:16px 18px;margin-bottom:16px}
+.panel h3{margin:0 0 12px;font-size:14.5px}
+table.kv{border-collapse:collapse;width:100%}
+table.kv td{padding:7px 10px;border-bottom:1px solid #f0f2f5;font-size:13.5px}
+table.kv td:first-child{color:#8a94a6;width:150px}
+/* ===== signal cards ===== */
+.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.toolbar select{width:auto}
+.card{background:#fff;border:1px solid #e4e7ed;border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.card .top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.coin{font-size:17px;font-weight:700}
+.copybtn{background:none;border:none;cursor:pointer;color:#8a94a6;font-size:15px;padding:2px 4px;border-radius:4px;line-height:1}
+.copybtn:hover{color:#1668dc;background:#eef4ff}
+.copybtn.done{color:#389e0d}
+.tag{display:inline-block;padding:1px 9px;border-radius:4px;font-size:12px;font-weight:600}
+.tag.long{background:#f6ffed;color:#389e0d;border:1px solid #b7eb8f}
+.tag.short{background:#fff1f0;color:#cf1322;border:1px solid #ffa39e}
+.tag.src{background:#f5f7fa;color:#5f6878;border:1px solid #e4e7ed;font-weight:400}
+.tag.good{background:#f6ffed;color:#389e0d;border:1px solid #b7eb8f}
+.tag.mid{background:#fffbe6;color:#d48806;border:1px solid #ffe58f}
+.tag.bad{background:#fff1f0;color:#cf1322;border:1px solid #ffa39e}
+.time{margin-left:auto;color:#8a94a6;font-size:12.5px}
+.ctx{background:#fafbfc;border:1px solid #eef0f3;border-radius:6px;padding:9px 12px;font-size:13px;white-space:pre-wrap;word-break:break-word;margin:10px 0;color:#3d4654;line-height:1.6}
+.levels{display:flex;gap:18px;flex-wrap:wrap;font-size:13.5px;color:#5f6878}
+.levels b{color:#1f2329}.levels .price b{color:#d48806}
+.analysis{margin-top:10px;border-top:1px dashed #e4e7ed;padding-top:10px;font-size:13.5px;line-height:1.7;color:#3d4654}
+.card .ops{margin-top:12px;display:flex;gap:8px}
+.empty{color:#8a94a6;padding:36px;text-align:center;border:1px dashed #d9dee6;border-radius:8px;background:#fff}
+/* ===== settings ===== */
+form.settings{display:grid;grid-template-columns:190px 1fr;gap:12px 16px;max-width:820px;align-items:center}
+form.settings label{color:#5f6878;font-size:13.5px;text-align:right}
+input,textarea,select{background:#fff;color:#1f2329;border:1px solid #d9d9d9;border-radius:6px;padding:8px 10px;width:100%;font-size:13.5px}
+input:focus,textarea:focus,select:focus{outline:none;border-color:#1668dc;box-shadow:0 0 0 2px rgba(22,104,220,.12)}
+textarea{min-height:150px;line-height:1.6}
+.row{display:flex;gap:8px}.row>*{flex:1}.row .btn{flex:0 0 auto}
+.sec{grid-column:1/-1;font-weight:700;margin-top:18px;padding-bottom:6px;border-bottom:1px solid #eef0f3}
+.hint{grid-column:2;color:#8a94a6;font-size:12.5px;margin-top:-6px;line-height:1.6}
+#msg{color:#389e0d;margin-bottom:12px;font-size:13.5px;min-height:18px}
+/* ===== chat drawer ===== */
+#mask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:30}
+#drawer{position:fixed;top:0;right:-560px;width:540px;max-width:94vw;height:100vh;background:#fff;z-index:31;
+  box-shadow:-6px 0 24px rgba(0,0,0,.15);transition:right .25s;display:flex;flex-direction:column}
+#drawer.open{right:0}
+#drawer .dhead{padding:14px 18px;border-bottom:1px solid #e4e7ed;display:flex;align-items:center;gap:10px}
+#drawer .dhead .ttl{font-weight:700;font-size:15px}
+#drawer .dhead .x{margin-left:auto;background:none;border:none;font-size:20px;cursor:pointer;color:#8a94a6}
+#drawer .dsig{padding:12px 18px;background:#fafbfc;border-bottom:1px solid #eef0f3;font-size:13px;line-height:1.7;color:#3d4654;max-height:34vh;overflow:auto}
+#chatlog{flex:1;overflow:auto;padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.bubble{max-width:88%;padding:9px 13px;border-radius:10px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.bubble.user{align-self:flex-end;background:#1668dc;color:#fff;border-bottom-right-radius:2px}
+.bubble.ai{align-self:flex-start;background:#f0f2f5;color:#1f2329;border-bottom-left-radius:2px}
+.bubble.sys{align-self:center;background:#fffbe6;color:#876800;font-size:12.5px}
+.typing{color:#8a94a6;font-size:12.5px}
+#drawer .dfoot{border-top:1px solid #e4e7ed;padding:12px 18px}
+#drawer .dfoot .row{align-items:flex-end}
+#chatinput{min-height:42px;max-height:120px;resize:vertical}
+.dfoot .sub{display:flex;justify-content:space-between;margin-top:8px;font-size:12.5px;color:#8a94a6}
+.dfoot .sub a{cursor:pointer}
+#toast{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#1f2329;color:#fff;
+  padding:9px 20px;border-radius:6px;font-size:13.5px;z-index:50;display:none;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+@media(max-width:820px){
+ #sidebar{width:60px;flex-basis:60px}#sidebar .logo span,#sidebar nav a .lbl,#sidebar nav .grp,#sidebar .foot{display:none}
+ #sidebar nav a{justify-content:center;padding:13px 0}#sidebar nav a .cnt{display:none}
+ #main{margin-left:60px}
+}
+</style></head><body>
+<div id="app">
+<aside id="sidebar">
+  <div class="logo"><span class="dot"></span><span>本地信号看板</span></div>
+  <nav>
+    <div class="grp">概览</div>
+    <a data-view="overview" class="on" onclick="show('overview')">▦<span class="lbl">总览</span></a>
+    <div class="grp">信号</div>
+    <a data-view="all" onclick="show('all')">≡<span class="lbl">全部信号</span><span class="cnt" id="cnt-all">0</span></a>
+    <a data-view="tg" onclick="show('tg')">✈<span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
+    <a data-view="kol" onclick="show('kol')">◎<span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
+    <div class="grp">系统</div>
+    <a data-view="settings" onclick="show('settings')">⚙<span class="lbl">设置</span></a>
+  </nav>
+  <div class="foot">数据存本机 · 不推送<br>12 小时自动下板</div>
+</aside>
+<div id="main">
+  <div id="topbar">
+    <h1 id="pagetitle">总览</h1>
+    <span class="pill" id="pill-tg"><i></i>TG 连接中…</span>
+    <span class="pill" id="pill-kol"><i></i>观潮 连接中…</span>
+    <div class="sp"></div>
+    <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
+    <button class="btn" id="refresh-btn" onclick="manualRefresh()">⟳ 立刻刷新</button>
+  </div>
+  <div id="content">
+    <!-- 总览 -->
+    <section class="view on" id="view-overview">
+      <div class="stats">
+        <div class="stat"><div class="t">在板信号</div><div class="v" id="st-total">0</div><div class="d">12 小时内未触发</div></div>
+        <div class="stat"><div class="t">TG 信号</div><div class="v" id="st-tg">0</div><div class="d" id="st-tg-d">—</div></div>
+        <div class="stat"><div class="t">观潮信号</div><div class="v" id="st-kol">0</div><div class="d" id="st-kol-d">—</div></div>
+        <div class="stat"><div class="t">AI 判可行 / 谨慎</div><div class="v" id="st-good">0</div><div class="d" id="st-good-d">—</div></div>
+      </div>
+      <div class="panel"><h3>数据源状态</h3><table class="kv" id="status-table"></table></div>
+      <div class="panel"><h3>最新信号</h3><div id="recent-list"></div></div>
+    </section>
+    <!-- 信号列表（全部/TG/观潮共用渲染） -->
+    <section class="view" id="view-list">
+      <div class="toolbar">
+        <select id="f-dir" onchange="renderList()"><option value="">全部方向</option>
+          <option value="long">只看做多</option><option value="short">只看做空</option></select>
+        <select id="f-verdict" onchange="renderList()"><option value="">全部结论</option>
+          <option>可行</option><option>谨慎可行</option><option>不可行</option></select>
+        <span style="color:#8a94a6;font-size:12.5px" id="list-count"></span>
+      </div>
+      <div id="signal-list"></div>
+    </section>
+    <!-- 设置 -->
+    <section class="view" id="view-settings">
+      <div class="panel">
+      <div id="msg"></div>
+      <form class="settings" onsubmit="return false">
+      <div class="sec" style="margin-top:0">Telegram（只读监听）</div>
+      <label>api_id</label><input id="tg_api_id">
+      <label>api_hash</label><input id="tg_api_hash" type="password">
+      <label>手机号</label><input id="tg_phone" placeholder="+86...">
+      <div class="hint">api_id/api_hash 在 my.telegram.org 创建应用获取。填好先点「保存设置」，再发送验证码。</div>
+      <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
+      <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
+      <div class="sec">观潮 KOL</div>
+      <label>邮箱</label><input id="kol_email">
+      <label>密码</label><input id="kol_password" type="password">
+      <label>Cookie（备用）</label><div class="row"><input id="kol_cookie" placeholder="接口登录失败时粘 observatory_session 值"><button class="btn ghost small" onclick="kolLogin()">登录观潮</button></div>
+      <label>轮询间隔（秒）</label><input id="kol_poll_secs" type="number" min="10">
+      <div class="sec">代理（币安/TG/观潮/大模型共用）</div>
+      <label>本地代理</label><input id="proxy" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，留空直连">
+      <div class="sec">大模型（OpenAI 兼容接口）</div>
+      <label>接口地址</label><input id="llm_base_url" placeholder="https://api.deepseek.com/v1">
+      <label>API Key</label><input id="llm_api_key" type="password">
+      <label>模型</label><div class="row"><input id="llm_model" list="models" placeholder="可手填，或测试连接后下拉选"><datalist id="models"></datalist>
+      <button class="btn ghost small" onclick="llmTest()">测试连接</button></div>
+      <label>自动分析</label><select id="llm_auto_analyze"><option value="true">开</option><option value="false">关（手动点分析）</option></select>
+      <label>分析提示词</label><textarea id="llm_prompt"></textarea>
+      <div class="sec">Windows 弹窗通知</div>
+      <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
+      <label>弹窗范围</label><select id="notify_mode">
+        <option value="all">全部新信号都弹</option>
+        <option value="feasible">只弹 AI 判可行/谨慎可行（需开自动分析）</option></select>
+      <div class="hint">点击弹窗可打开看板。只对 20 分钟内的新信号弹窗，启动补抓的旧信号不会刷屏。</div>
+      <div class="sec">服务</div>
+      <label>端口</label><input id="port" type="number">
+      <label>局域网访问</label><select id="lan_enabled"><option value="false">关（仅本机）</option><option value="true">开（手机可看）</option></select>
+      <label>局域网密码</label><input id="lan_password" type="password">
+      <div class="hint">端口/局域网开关改完需重启程序生效。</div>
+      <label></label><button class="btn" style="padding:10px" onclick="saveSettings()">保存设置</button>
+      </form>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+
+<!-- AI 对话抽屉 -->
+<div id="mask" onclick="closeChat()"></div>
+<div id="drawer">
+  <div class="dhead"><span class="ttl" id="chat-title">AI 分析对话</span>
+    <button class="x" onclick="closeChat()">×</button></div>
+  <div class="dsig" id="chat-sig"></div>
+  <div id="chatlog"></div>
+  <div class="dfoot">
+    <div class="row">
+      <textarea id="chatinput" placeholder="对这条信号/分析有疑问？直接问，比如：止损为什么放这里？现价还能追吗？"
+        onkeydown="if(event.key=='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
+      <button class="btn" id="chat-send" onclick="sendChat()">发送</button>
+    </div>
+    <div class="sub"><span>Enter 发送 · Shift+Enter 换行 · 对话自动带信号与分析上下文</span>
+      <a onclick="clearChat()">清空对话</a></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
+const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',settings:'设置'};
+function show(v){VIEW=v;
+ document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
+ $('pagetitle').textContent=TITLES[v];
+ $('view-overview').classList.toggle('on',v=='overview');
+ $('view-list').classList.toggle('on',['all','tg','kol'].includes(v));
+ $('view-settings').classList.toggle('on',v=='settings');
+ if(v=='settings')loadSettings();
+ if(['all','tg','kol'].includes(v))renderList();
+ if(v=='overview')renderOverview();}
+function fmt(x){if(x==null)return'未提供';return Array.isArray(x)?(x.length?x.join(' / '):'未提供'):x;}
+function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.floor(s)+'秒前';
+ if(s<3600)return Math.floor(s/60)+'分钟前';return (s/3600).toFixed(1)+'小时前';}
+function esc(s){return String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';
+ clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3200);}
+async function copyCoin(coin,btn){
+ let ok=false;
+ try{await navigator.clipboard.writeText(coin);ok=true;}
+ catch(e){const ta=document.createElement('textarea');ta.value=coin;
+  ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);
+  ta.select();try{ok=document.execCommand('copy');}catch(_){ok=false;}
+  document.body.removeChild(ta);}
+ if(ok){const old=btn.textContent;btn.textContent='✓';btn.classList.add('done');
+  toast('已复制 '+coin);
+  setTimeout(()=>{btn.textContent=old;btn.classList.remove('done');},1200);}
+ else toast('复制失败，请手动复制 '+coin);}
+function verdictOf(s){return (s.analysis&&s.analysis.verdict)||'';}
+function analysisHtml(s){
+ if(s.analysis_status=='unconfigured')return '<div class="analysis">AI 分析：未配置大模型接口（去设置页填写后可点「重新分析」）</div>';
+ if(s.analysis_status=='running'||s.analysis_status=='pending')return '<div class="analysis">AI 分析中…</div>';
+ const a=s.analysis;if(!a)return'';
+ if(a.error)return `<div class="analysis">AI 分析失败：${esc(a.error)}</div>`;
+ if(a.raw)return `<div class="analysis">${esc(a.raw)}</div>`;
+ const vc=a.verdict=='可行'?'good':a.verdict=='不可行'?'bad':'mid';
+ let extra=[];if(a.suggested_sl)extra.push('建议止损 '+a.suggested_sl);
+ if(a.ref_tp)extra.push('参考目标 '+a.ref_tp);if(a.rr)extra.push('盈亏比 '+a.rr);
+ return `<div class="analysis"><span class="tag ${vc}">${esc(a.side||'')} · ${esc(a.verdict||'')}</span>
+ ${extra.length?'<span style="color:#8a94a6"> '+extra.join(' ｜ ')+'</span>':''}<br>${esc(a.reason||'')}
+ ${a.risk?'<br>风险：'+esc(a.risk):''}</div>`;}
+function card(s){
+ const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
+ const dist=s.dist_pct!=null?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
+ const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
+ return `<div class="card"><div class="top">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}
+ <span class="tag src">${s.source=='tg'?'TG':'观潮'} · ${esc(s.source_name||'')}</span>
+ <span class="time">${ago(s.signal_time)}</span></div>
+ ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
+ <div class="levels"><span>入场 <b>${fmt(s.entry)}</b></span><span>止损 <b>${fmt(s.sl)}</b></span>
+ <span>止盈 <b>${fmt(s.tp)}</b></span>
+ <span class="price">币安现价 <b>${s.price!=null?s.price:'—'}</b></span>
+ <span>${dist} ${esc(s.verify||'')}</span></div>
+ ${analysisHtml(s)}
+ <div class="ops">
+ <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
+ <button class="btn ghost small" onclick="reanalyze('${s.id}')">重新分析</button>
+ <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
+ </div></div>`;}
+function renderList(){
+ let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW);
+ const fd=$('f-dir').value,fv=$('f-verdict').value;
+ if(fd)list=list.filter(s=>s.direction==fd);
+ if(fv)list=list.filter(s=>verdictOf(s)==fv);
+ $('list-count').textContent='共 '+list.length+' 条';
+ $('signal-list').innerHTML=list.length?list.map(card).join('')
+  :'<div class="empty">暂无信号（12 小时内）。点右上角「立刻刷新」可立即拉一轮观潮并刷新价格。</div>';}
+function renderOverview(){
+ const tg=SIGNALS.filter(s=>s.source=='tg'),kol=SIGNALS.filter(s=>s.source=='kol');
+ const good=SIGNALS.filter(s=>['可行','谨慎可行'].includes(verdictOf(s)));
+ $('st-total').textContent=SIGNALS.length;
+ $('st-tg').textContent=tg.length;$('st-kol').textContent=kol.length;
+ $('st-good').textContent=good.length;
+ $('st-good-d').textContent='不可行 '+SIGNALS.filter(s=>verdictOf(s)=='不可行').length+' 条';
+ for(const k of['tg','kol']){
+  const st=STATUS[k]||{};
+  $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
+ $('status-table').innerHTML=['tg','kol'].map(k=>{
+  const st=STATUS[k]||{};const ok=st.state=='已连接';
+  return `<tr><td>${k=='tg'?'Telegram 监听':'观潮轮询'}</td>
+  <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
+  ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
+  <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('');
+ const recent=SIGNALS.slice(0,5);
+ $('recent-list').innerHTML=recent.length?recent.map(card).join('')
+  :'<div class="empty">暂无信号</div>';}
+async function refresh(){
+ const r=await fetch('/api/board');if(r.status==401){loginPrompt();return;}
+ const d=await r.json();SIGNALS=d.signals;STATUS=d.status;
+ $('cnt-all').textContent=SIGNALS.length;
+ $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg').length;
+ $('cnt-kol').textContent=SIGNALS.filter(s=>s.source=='kol').length;
+ for(const k of['tg','kol']){
+  const st=STATUS[k]||{};const ok=st.state=='已连接';
+  const p=$('pill-'+k);p.className='pill '+(ok?'ok':'bad');
+  p.innerHTML=`<i></i>${k=='tg'?'TG':'观潮'} ${esc(st.state||'')}`;}
+ if(VIEW=='overview')renderOverview();
+ if(['all','tg','kol'].includes(VIEW))renderList();}
+async function manualRefresh(){
+ const b=$('refresh-btn');b.disabled=true;b.textContent='刷新中…';
+ $('refresh-note').textContent='正在补抓 TG + 拉观潮 + 刷新币安价格…';
+ try{
+  const r=await(await fetch('/api/refresh',{method:'POST'})).json();
+  await refresh();
+  let msg='刷新完成';
+  if(r.new_tg)msg+=`，TG 新增 ${r.new_tg} 条`;
+  if(r.new_kol)msg+=`，观潮新增 ${r.new_kol} 条`;
+  if(r.removed)msg+=`，下板 ${r.removed} 条`;
+  if(!r.new_tg&&!r.new_kol&&!r.removed)msg+='，无新信号';
+  if(r.tg_error)msg+='（TG：'+r.tg_error+'）';
+  if(r.kol_error)msg+='（观潮：'+r.kol_error+'）';
+  toast(msg);$('refresh-note').textContent=msg;
+ }catch(e){toast('刷新失败：'+e);$('refresh-note').textContent='';}
+ b.disabled=false;b.textContent='⟳ 立刻刷新';}
+async function dismiss(id){await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
+async function reanalyze(id){await fetch('/api/analyze/'+encodeURIComponent(id),{method:'POST'});
+ toast('已提交重新分析');setTimeout(refresh,1500);}
+async function loginPrompt(){const p=prompt('请输入局域网访问密码');
+ if(p){await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p})});refresh();}}
+/* ===== AI 对话 ===== */
+function bubble(role,text){const d=document.createElement('div');
+ d.className='bubble '+(role=='user'?'user':role=='sys'?'sys':'ai');
+ d.textContent=text;$('chatlog').appendChild(d);
+ $('chatlog').scrollTop=$('chatlog').scrollHeight;return d;}
+async function openChat(id){
+ CHAT_ID=id;$('mask').style.display='block';$('drawer').classList.add('open');
+ $('chatlog').innerHTML='';$('chat-sig').innerHTML='加载中…';
+ const r=await fetch('/api/chat/'+encodeURIComponent(id));
+ if(!r.ok){$('chat-sig').textContent='信号不存在（可能已下板）';return;}
+ const d=await r.json();const s=d.signal;
+ $('chat-title').textContent='AI 对话 · '+(s.coin||'')+' '+(s.direction=='long'?'做多':s.direction=='short'?'做空':'');
+ $('chat-sig').innerHTML=
+  `<b>${esc(s.source_name||'')}</b> · 入场 ${fmt(s.entry)} · 止损 ${fmt(s.sl)} · 止盈 ${fmt(s.tp)}
+   · 币安现价 ${s.price!=null?s.price:'—'}${s.dist_pct!=null?'（距入场 '+s.dist_pct.toFixed(2)+'%）':''}
+   ${s.raw_text?'<div class="ctx" style="margin:8px 0 0">'+esc(s.raw_text)+'</div>':''}
+   ${analysisHtml(s)}`;
+ if(!d.llm_configured)
+  bubble('sys','尚未配置大模型接口：先到左侧「设置」页填写接口地址、Key 和模型，保存后再回来提问。');
+ if(d.messages.length)d.messages.forEach(m=>bubble(m.role,m.content));
+ else if(d.llm_configured)bubble('sys','已带入这条信号的点位、原文、现价和 AI 分析结论，直接提问即可。');
+ $('chatinput').focus();}
+function closeChat(){$('mask').style.display='none';$('drawer').classList.remove('open');CHAT_ID=null;}
+async function clearChat(){if(!CHAT_ID)return;
+ await fetch('/api/chat/'+encodeURIComponent(CHAT_ID),{method:'DELETE'});
+ $('chatlog').innerHTML='';bubble('sys','对话已清空。');}
+async function sendChat(){
+ const text=$('chatinput').value.trim();
+ if(!text||!CHAT_ID||CHAT_BUSY)return;
+ $('chatinput').value='';bubble('user',text);
+ CHAT_BUSY=true;$('chat-send').disabled=true;
+ const typing=bubble('ai','');typing.innerHTML='<span class="typing">AI 思考中…</span>';
+ try{
+  const r=await fetch('/api/chat/'+encodeURIComponent(CHAT_ID),{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})});
+  if(!r.ok){const e=await r.json().catch(()=>({}));
+   typing.textContent='发送失败：'+(e.error||('HTTP '+r.status));return;}
+  const reader=r.body.getReader();const dec=new TextDecoder();
+  let buf='',full='';
+  while(true){const{done,value}=await reader.read();if(done)break;
+   buf+=dec.decode(value,{stream:true});
+   let i;while((i=buf.indexOf('\n\n'))>=0){
+    const line=buf.slice(0,i).trim();buf=buf.slice(i+2);
+    if(!line.startsWith('data:'))continue;
+    const data=line.slice(5).trim();
+    if(data=='[DONE]')continue;
+    try{const j=JSON.parse(data);
+     if(j.delta){full+=j.delta;typing.textContent=full;
+      $('chatlog').scrollTop=$('chatlog').scrollHeight;}
+     if(j.error)typing.textContent=(full?full+'\n':'')+'出错：'+j.error;
+    }catch(e){}}}
+  if(!full&&!typing.textContent.includes('出错'))typing.textContent='（模型没有返回内容，检查接口/模型设置）';
+ }catch(e){typing.textContent='网络错误：'+e;}
+ CHAT_BUSY=false;$('chat-send').disabled=false;$('chatinput').focus();}
+/* ===== 设置 ===== */
+const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','port','lan_password'];
+async function loadSettings(){const c=await(await fetch('/api/settings')).json();
+ FIELDS.forEach(f=>$(f).value=c[f]??'');
+ $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
+ $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';}
+function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
+ o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;
+ o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
+ o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;return o;}
+async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
+ $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
+async function tgSendCode(){await saveSettings();const r=await(await fetch('/api/tg/send_code',{method:'POST'})).json();
+ $('msg').textContent=r.already?'TG 已登录':r.sent?'验证码已发送到你的 Telegram':('失败：'+(r.error||''));}
+async function tgSignIn(){const r=await(await fetch('/api/tg/sign_in',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({code:$('tg_code').value,password:$('tg_pwd').value})})).json();
+ $('msg').textContent=r.ok?'TG 登录成功，开始监听':r.need_password?'需要填两步验证密码再点登录':('失败：'+(r.error||''));refresh();}
+async function kolLogin(){await saveSettings();const r=await(await fetch('/api/kol/login',{method:'POST'})).json();
+ $('msg').textContent=r.ok?'观潮登录成功':('观潮登录未成功：'+(r.status?.detail||''));refresh();}
+async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/test',{method:'POST',
+ headers:{'Content-Type':'application/json'},body:JSON.stringify(o)})).json();
+ if(r.ok){$('models').innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join('');
+  $('msg').textContent='连接成功，拉到 '+r.models.length+' 个模型，点模型框下拉选择后保存。';}
+ else $('msg').textContent='连接失败：'+(r.error||'');}
+refresh();setInterval(refresh,30000);
+const es=new EventSource('/api/events');es.addEventListener('new',refresh);
+es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);
+</script></body></html>

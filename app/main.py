@@ -1,0 +1,334 @@
+"""Local signal board: TG + 观潮 -> Binance verify -> LLM analysis -> web board."""
+import asyncio, hashlib, json, os
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from . import binance, config, db, kol, llm, notify, state, tg
+
+STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+
+
+async def verify_signal(sid):
+    sig = db.get(sid)
+    if not sig:
+        return
+    cfg = config.load()
+    prices = await binance.fetch_prices([sig.get("coin")], cfg.get("proxy", ""))
+    price = prices.get(sig.get("coin"))
+    dist, verify, remove, was = binance.evaluate(sig, price)
+    fields = {"price": price, "dist_pct": dist, "verify": verify,
+              "was_untriggered": was}
+    if remove:
+        fields.update(dismissed=1, remove_reason=remove)
+    db.update(sid, **fields)
+
+
+def _board_url(cfg):
+    return f"http://127.0.0.1:{cfg.get('port', 8765)}"
+
+
+async def maybe_notify(sid, phase, verdict=""):
+    cfg = config.load()
+    sig = db.get(sid)
+    if sig and notify.should_notify(cfg, sig, phase, verdict):
+        await asyncio.to_thread(notify.show, sig, _board_url(cfg), verdict)
+
+
+async def analyze_signal(sid):
+    cfg = config.load()
+    if not llm.configured(cfg):
+        db.update(sid, analysis_status="unconfigured")
+        return
+    db.update(sid, analysis_status="running")
+    state.broadcast("update", {"id": sid})
+    try:
+        result = await llm.analyze(cfg, db.get(sid))
+        db.update(sid, analysis=json.dumps(result, ensure_ascii=False),
+                  analysis_status="done")
+        await maybe_notify(sid, "analyzed", result.get("verdict", ""))
+    except Exception as e:
+        db.update(sid, analysis=json.dumps({"error": str(e)[:300]},
+                                           ensure_ascii=False),
+                  analysis_status="error")
+    state.broadcast("update", {"id": sid})
+
+
+async def on_new(sid):
+    await verify_signal(sid)
+    state.broadcast("new", {"id": sid})
+    await maybe_notify(sid, "new")
+    cfg = config.load()
+    if cfg.get("llm_auto_analyze"):
+        asyncio.create_task(analyze_signal(sid))
+    elif not llm.configured(cfg):
+        db.update(sid, analysis_status="unconfigured")
+
+
+async def refresh_prices():
+    """Refresh Binance prices for all board signals + lifecycle cleanup.
+    Returns number of signals removed by lifecycle rules."""
+    cfg = config.load()
+    board = db.active_for_pricing()
+    coins = sorted({s["coin"] for s in board if s.get("coin")})
+    if not coins:
+        return 0
+    prices = await binance.fetch_prices(coins, cfg.get("proxy", ""))
+    removed = 0
+    for sig in board:
+        price = prices.get(sig.get("coin"))
+        dist, verify, remove, was = binance.evaluate(sig, price)
+        fields = {"price": price, "dist_pct": dist, "verify": verify,
+                  "was_untriggered": was}
+        if remove:
+            fields.update(dismissed=1, remove_reason=remove)
+            removed += 1
+        db.update(sig["id"], **fields)
+    state.broadcast("refresh", {})
+    return removed
+
+
+async def price_loop():
+    while True:
+        await asyncio.sleep(20)
+        try:
+            await refresh_prices()
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(app):
+    tasks = [asyncio.create_task(tg.run(on_new)),
+             asyncio.create_task(kol.run(on_new)),
+             asyncio.create_task(price_loop())]
+    yield
+    for t in tasks:
+        t.cancel()
+    await tg.shutdown()
+
+
+app = FastAPI(title="本地信号看板", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def lan_auth(request: Request, call_next):
+    cfg = config.load()
+    if cfg.get("lan_enabled") and cfg.get("lan_password"):
+        if request.url.path not in ("/api/login",):
+            token = hashlib.sha256(cfg["lan_password"].encode()).hexdigest()
+            if request.cookies.get("auth") != token:
+                return JSONResponse({"error": "需要密码"}, status_code=401)
+    return await call_next(request)
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    cfg = config.load()
+    body = await request.json()
+    if body.get("password") == cfg.get("lan_password"):
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie("auth", hashlib.sha256(
+            cfg["lan_password"].encode()).hexdigest(), httponly=True)
+        return resp
+    return JSONResponse({"ok": False}, status_code=401)
+
+
+@app.get("/")
+async def index():
+    return FileResponse(os.path.join(STATIC, "index.html"))
+
+
+@app.get("/api/board")
+async def get_board():
+    return {"signals": db.board(), "status": state.status}
+
+
+@app.get("/api/status")
+async def get_status():
+    return state.status
+
+
+@app.get("/api/events")
+async def events(request: Request):
+    q = state.subscribe()
+
+    async def gen():
+        try:
+            yield "event: hello\ndata: {}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=25)
+                    yield f"event: {msg['event']}\ndata: {json.dumps(msg['data'])}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            state.unsubscribe(q)
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.post("/api/dismiss/{sid:path}")
+async def dismiss(sid: str):
+    db.dismiss(sid)
+    state.broadcast("refresh", {})
+    return {"ok": True}
+
+
+@app.post("/api/analyze/{sid:path}")
+async def analyze(sid: str):
+    asyncio.create_task(analyze_signal(sid))
+    return {"ok": True}
+
+
+_refresh_lock = asyncio.Lock()
+
+
+@app.post("/api/refresh")
+async def manual_refresh():
+    """立刻刷新: TG 历史补抓 + 观潮立即轮询 + 币安价格刷新/生命周期清理。"""
+    if _refresh_lock.locked():
+        return {"ok": True, "busy": True, "new_tg": 0, "new_kol": 0,
+                "new_signals": 0}
+    async with _refresh_lock:
+        cfg = config.load()
+        # TG catch-up (same client/session as the realtime listener)
+        try:
+            new_tg, tg_error = await tg.catch_up()
+        except Exception as e:
+            new_tg, tg_error = 0, str(e)[:200]
+        # 观潮 poll
+        new_kol = 0
+        kol_error = ""
+        if state.is_paused():
+            kol_error = "监控已暂停"
+        else:
+            try:
+                if not kol._cookie:
+                    await kol.login(cfg)
+                if kol._cookie:
+                    new_kol = await kol.poll_once(cfg, on_new) or 0
+                else:
+                    kol_error = state.status["kol"].get("detail", "观潮未登录")
+            except Exception as e:
+                kol_error = str(e)[:200]
+                state.set_status("kol", "轮询出错", kol_error)
+        removed = 0
+        try:
+            removed = await refresh_prices()
+        except Exception:
+            pass
+        state.broadcast("refresh", {})
+        return {"ok": True, "new_tg": new_tg, "new_kol": new_kol,
+                "new_signals": new_tg + new_kol, "removed": removed,
+                "tg_error": tg_error, "kol_error": kol_error,
+                "status": state.status}
+
+
+@app.post("/api/monitor/{action}")
+async def monitor(action: str):
+    if action not in ("pause", "resume"):
+        return JSONResponse({"error": "未知操作"}, status_code=400)
+    paused = state.set_paused(action == "pause")
+    return {"ok": True, "paused": paused, "status": state.status}
+
+
+@app.get("/api/chat/{sid:path}")
+async def get_chat(sid: str):
+    sig = db.get(sid)
+    if not sig:
+        return JSONResponse({"error": "信号不存在"}, status_code=404)
+    return {"signal": sig, "messages": db.chat_list(sid),
+            "llm_configured": llm.configured(config.load())}
+
+
+@app.delete("/api/chat/{sid:path}")
+async def clear_chat(sid: str):
+    db.chat_clear(sid)
+    return {"ok": True}
+
+
+@app.post("/api/chat/{sid:path}")
+async def post_chat(sid: str, request: Request):
+    sig = db.get(sid)
+    if not sig:
+        return JSONResponse({"error": "信号不存在"}, status_code=404)
+    cfg = config.load()
+    if not llm.configured(cfg):
+        return JSONResponse(
+            {"error": "未配置大模型接口，请先到设置页填写接口地址和模型"},
+            status_code=400)
+    body = await request.json()
+    text = (body.get("message") or "").strip()
+    if not text:
+        return JSONResponse({"error": "消息为空"}, status_code=400)
+    history = db.chat_list(sid)[-20:]
+    db.chat_add(sid, "user", text)
+    messages = [{"role": "system", "content": llm.chat_context(sig)}]
+    messages += [{"role": m["role"], "content": m["content"]} for m in history]
+    messages.append({"role": "user", "content": text})
+
+    async def gen():
+        full = ""
+        try:
+            async for delta in llm.chat_stream(cfg, messages):
+                full += delta
+                yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': str(e)[:300]}, ensure_ascii=False)}\n\n"
+        if full:
+            db.chat_add(sid, "assistant", full)
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.get("/api/settings")
+async def get_settings():
+    cfg = config.load()
+    for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password"):
+        cfg[k] = "********" if cfg.get(k) else ""
+    return cfg
+
+
+@app.post("/api/settings")
+async def save_settings(request: Request):
+    body = await request.json()
+    body = {k: v for k, v in body.items() if v != "********"}
+    config.save(body)
+    return {"ok": True, "note": "端口/局域网开关需重启程序生效"}
+
+
+@app.post("/api/llm/test")
+async def llm_test(request: Request):
+    body = await request.json()
+    cfg = config.load()
+    cfg.update({k: v for k, v in body.items() if v and v != "********"})
+    try:
+        return await llm.test_connection(cfg)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=400)
+
+
+@app.post("/api/tg/send_code")
+async def tg_send_code():
+    try:
+        return await tg.send_code(config.load())
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=400)
+
+
+@app.post("/api/tg/sign_in")
+async def tg_sign_in(request: Request):
+    body = await request.json()
+    try:
+        return await tg.sign_in(config.load(), body.get("code", ""),
+                                body.get("password", ""))
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=400)
+
+
+@app.post("/api/kol/login")
+async def kol_login():
+    ok = await kol.login(config.load())
+    return {"ok": ok, "status": state.status["kol"]}

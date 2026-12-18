@@ -1,0 +1,218 @@
+"""Self-test with mock data. Run: python tests/selftest.py"""
+import asyncio, json, os, sys, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app import binance, db, kol, llm, notify, state, tg, tray
+from app.parser import is_signal_candidate, parse
+
+# 1) parser
+t = "BTC 做多 入场 45000-45500 止损 44000 止盈 47500 49000"
+assert is_signal_candidate(t, False)
+p = parse(t)
+assert p == {"coin": "BTC", "direction": "long", "entry": [45000, 45500],
+             "sl": 44000, "tp": [47500, 49000]}, p
+assert not is_signal_candidate("今天行情不错", False)
+assert not is_signal_candidate(t, True)  # club needs 体验单/挂单/限价
+assert is_signal_candidate("体验单 ETH 做空 挂单 1500 止损 1550", True)
+print("parser ok")
+
+# 2) binance mapping + evaluate
+assert binance.symbol_for("1000PEPE") == ("1000PEPEUSDT", 1)
+assert binance.symbol_for("PEPE") == ("1000PEPEUSDT", 1000)
+assert binance.symbol_for("XAU") == (None, 1)
+sig = {"direction": "long", "entry": [45000], "sl": 44000, "tp": [47500],
+       "was_untriggered": 0}
+dist, verify, remove, was = binance.evaluate(sig, 46000)
+assert remove is None and was == 1 and abs(dist - 2.222) < 0.01, (dist, remove, was)
+sig["was_untriggered"] = was
+_, _, remove, _ = binance.evaluate(sig, 44900)
+assert remove == "triggered"
+_, _, remove, _ = binance.evaluate(sig, 43900)
+assert remove == "stopped"
+_, _, remove, _ = binance.evaluate(sig, 47600)
+assert remove == "take_profit"
+_, verify, remove, _ = binance.evaluate(sig, None)
+assert verify == "无核验" and remove is None
+print("binance evaluate ok")
+
+# 3) kol item mapping
+ks = kol.to_signal({"id": "x1", "kol_name": "测试KOL", "coin": "eth",
+                    "direction": "short", "entry_price": [1500],
+                    "stop_loss": "1550.0", "take_profit": [1400],
+                    "published_at": "2026-12-18T00:00:00+00:00"})
+assert ks["coin"] == "ETH" and ks["sl"] == 1550 and ks["id"] == "kol:x1"
+print("kol mapping ok")
+
+# 4) mock OpenAI-compatible server
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        body = json.dumps({"data": [{"id": "mock-model-1"}]}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        req = json.loads(self.rfile.read(n) or b"{}")
+        if req.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in ["止损放", "在关键位", "外侧。"]:
+                chunk = {"choices": [{"delta": {"content": piece}}]}
+                self.wfile.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        content = json.dumps({"side": "左侧", "verdict": "谨慎可行",
+                              "reason": "关键位埋伏，盈亏比达标",
+                              "risk": "跌破关键位失效", "suggested_sl": None,
+                              "ref_tp": 47500, "rr": 1.8}, ensure_ascii=False)
+        body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.end_headers(); self.wfile.write(body)
+
+srv = HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+cfg = {"llm_base_url": f"http://127.0.0.1:{srv.server_port}/v1",
+       "llm_api_key": "test", "llm_model": "mock-model-1",
+       "llm_prompt": "test", "proxy": ""}
+async def llm_checks():
+    models = await llm.list_models(cfg)
+    assert models == ["mock-model-1"], models
+    out = await llm.analyze(cfg, {"source_name": "测试", "coin": "BTC",
+                                  "direction": "long", "entry": [45000],
+                                  "sl": 44000, "tp": [47500], "price": 46000,
+                                  "dist_pct": 2.22, "raw_text": t})
+    assert out["verdict"] == "谨慎可行" and out["rr"] == 1.8, out
+asyncio.run(llm_checks())
+print("llm mock ok")
+
+# 4b) streaming chat + context
+async def chat_checks():
+    sig = {"source_name": "测试", "coin": "BTC", "direction": "long",
+           "entry": [45000], "sl": 44000, "tp": [47500], "price": 46000,
+           "dist_pct": 2.22, "raw_text": t,
+           "analysis": {"side": "左侧", "verdict": "谨慎可行", "reason": "x"}}
+    ctx = llm.chat_context(sig)
+    assert "45000" in ctx and "谨慎可行" in ctx and t[:10] in ctx
+    parts = []
+    async for d in llm.chat_stream(cfg, [{"role": "user", "content": "止损为什么放这里"}]):
+        parts.append(d)
+    assert "".join(parts) == "止损放在关键位外侧。", parts
+asyncio.run(chat_checks())
+print("llm chat stream ok")
+
+# 5) db pipeline: insert -> board -> dismiss
+now = time.time()
+assert db.insert({"id": "tg:test:1", "source": "tg", "source_name": "测试群",
+                  "raw_text": t, "signal_time": now, **p})
+assert not db.insert({"id": "tg:test:1", "source": "tg", "signal_time": now})
+assert db.insert({**ks, "signal_time": now})
+ids = [s["id"] for s in db.board()]
+assert "tg:test:1" in ids and "kol:x1" in ids, ids
+db.dismiss("tg:test:1")
+assert "tg:test:1" not in [s["id"] for s in db.board()]
+print("db pipeline ok")
+
+# 6) chat storage
+db.chat_add("kol:x1", "user", "为什么判左侧？")
+db.chat_add("kol:x1", "assistant", "因为逆势埋伏关键位。")
+hist = db.chat_list("kol:x1")
+assert [m["role"] for m in hist] == ["user", "assistant"], hist
+db.chat_clear("kol:x1")
+assert db.chat_list("kol:x1") == []
+print("chat storage ok")
+
+# 7) notify decision logic (no real toast off Windows)
+fresh = {"id": "tg:n:1", "source": "tg", "source_name": "测试群", "coin": "BTC",
+         "direction": "long", "entry": [45000], "sl": 44000, "tp": [47500],
+         "raw_text": t, "signal_time": time.time()}
+title, body = notify.build_text(fresh)
+assert "BTC" in title and "做多" in title and "45000" in body, (title, body)
+base = {"notify_enabled": True, "notify_mode": "all",
+        "llm_auto_analyze": True, "llm_base_url": "x", "llm_model": "m"}
+assert notify.should_notify(base, fresh, "new")
+assert not notify.should_notify({**base, "notify_enabled": False}, fresh, "new")
+assert not notify.should_notify(base, {**fresh, "signal_time": time.time() - 3600}, "new")
+feas = {**base, "notify_mode": "feasible"}
+assert not notify.should_notify(feas, fresh, "new")            # waits for AI
+assert notify.should_notify(feas, fresh, "analyzed", "谨慎可行")
+assert not notify.should_notify(feas, fresh, "analyzed", "不可行")
+assert notify.should_notify({**feas, "llm_base_url": ""}, fresh, "new")  # fallback
+assert notify.show(fresh, "http://127.0.0.1:8765") is False    # non-Windows skip
+print("notify logic ok")
+
+# 8) tray menu spec + pause switch (headless, no pystray needed)
+spec = tray.menu_spec(lambda: 1, lambda: 2, lambda: 3, lambda: 4)
+labels = [l() if callable(l) else l for l, _, _ in spec]
+assert labels == ["打开看板", "停止监控", "打开日志", "退出"], labels
+assert spec[0][2] is True
+state.set_paused(True)
+assert state.is_paused() and spec[1][0]() == "恢复监控"
+state.set_paused(False)
+assert not state.is_paused() and tray.available() is False     # Linux fallback
+print("tray menu ok")
+
+# 9) TG catch-up with mock client (same-client history pull, dedupe)
+class FakeMsg:
+    def __init__(self, mid, text, ts):
+        from datetime import datetime, timezone
+        self.id, self.text = mid, text
+        self.date = datetime.fromtimestamp(ts, tz=timezone.utc)
+
+class FakeEnt:
+    def __init__(self, cid, title):
+        self.id, self.title = cid, title
+
+class FakeClient:
+    def is_connected(self):
+        return True
+    async def is_user_authorized(self):
+        return True
+    async def get_entity(self, peer):
+        return FakeEnt(peer.channel_id, "俱乐部群")
+    def iter_messages(self, ent, limit=20):
+        msgs = [FakeMsg(101, "ETH 做空 挂单 1500 止损 1550 止盈 1400", time.time()),
+                FakeMsg(100, "闲聊无信号", time.time())]
+        async def gen():
+            for m in msgs[:limit]:
+                yield m
+        return gen()
+
+async def catchup_checks():
+    tg._client = FakeClient()
+    tg._chats.clear(); tg._entities.clear()
+    tg._chats[999] = "测试文件夹群"
+    tg._entities[999] = FakeEnt(999, "测试文件夹群")
+    got = []
+    async def on_new(sid):
+        got.append(sid)
+    tg._on_new = on_new
+    # folder refresh inside catch_up would hit network via mock: stub it
+    orig = tg._folder_chats
+    tg._folder_chats = lambda client: _empty()
+    async def _empty():
+        return {}
+    try:
+        new, err = await tg.catch_up()
+    finally:
+        tg._folder_chats = orig
+    # 1 folder chat + 3 club chats, same msg id per chat -> 4 new, dedupe on rerun
+    assert new == 4 and err == "", (new, err)
+    tg._folder_chats = lambda client: _empty()
+    try:
+        new2, _ = await tg.catch_up()
+    finally:
+        tg._folder_chats = orig
+    assert new2 == 0, new2
+    tg._client = None
+asyncio.run(catchup_checks())
+print("tg catch-up ok")
+
+# 10) copy-coin icon present in page
+html = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
+assert "copybtn" in html and "copyCoin" in html and "navigator.clipboard" in html
+assert "notify_enabled" in html and "new_tg" in html
+print("frontend hooks ok")
+print("ALL SELFTESTS PASSED")
