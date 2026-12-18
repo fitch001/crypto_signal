@@ -734,6 +734,55 @@ assert feed.desired_map([{"coin": "PEPE", "price_source": "欧易"}], "欧易") 
      "1000PEPE-USDT-SWAP": [("PEPE", 1000, 1)]}
 print("price source priority ok")
 
+# 10f2) sticky source: failure != invalid, no label flapping
+_mode = {"binance": "ok"}
+def _flap_handler(request):
+    host, q = request.url.host, dict(request.url.params)
+    sym = q.get("symbol") or q.get("instId")
+    if host == "fapi.binance.com":
+        if _mode["binance"] == "ok":
+            return _httpx.Response(200, json={"price": "100"})
+        if _mode["binance"] == "timeout":
+            raise _httpx.ConnectTimeout("boom", request=request)
+        if _mode["binance"] == "ratelimit":
+            return _httpx.Response(429, json={"code": -1003})
+        return _httpx.Response(400, json={"code": -1121,
+                                          "msg": "Invalid symbol."})
+    if host == "www.okx.com":
+        return _httpx.Response(200, json={"code": "0",
+                                          "data": [{"last": "99"}]})
+    return _httpx.Response(200, json={"code": "00000",
+                                      "data": [{"lastPr": "98"}]})
+def _flap(coin="FLAP"):
+    return asyncio.run(binance.fetch_prices_with_source(
+        [coin], transport=_httpx.MockTransport(_flap_handler)))[coin]
+assert _flap() == (100.0, "币安")                 # confirmed binance
+_mode["binance"] = "timeout"
+assert _flap() == (None, "币安")                  # failure: keep label
+_mode["binance"] = "ratelimit"
+assert _flap() == (None, "币安")                  # 429: keep label
+_mode["binance"] = "ok"
+assert _flap() == (100.0, "币安")                 # recovers, same source
+_mode["binance"] = "invalid"
+assert _flap() == (None, "币安")                  # invalid 1/3: hold
+assert _flap() == (None, "币安")                  # invalid 2/3: hold
+assert _flap() == (99.0, "欧易")                  # invalid 3/3: demote
+# promotion: binance lists it again -> re-probed within PROMOTE_EVERY
+_mode["binance"] = "ok"
+_promoted = None
+for _ in range(binance.PROMOTE_EVERY + 1):
+    _promoted = _flap()
+    if _promoted[1] == "币安":
+        break
+assert _promoted == (100.0, "币安"), _promoted
+# unconfirmed coin + binance failure: no fallthrough to okx label
+_mode["binance"] = "timeout"
+assert _flap("NEWCOIN") == (None, None)
+_mode["binance"] = "invalid"
+assert _flap("NEWCOIN") == (99.0, "欧易")         # explicit invalid demotes
+binance.reset_sticky()
+print("sticky source ok")
+
 # 10g) okx + bitget feeds: subscribe format, tick parse, heartbeat ping,
 #      reconnect resubscribe, plain-name priority, source-filtered flush
 _okx_map = {"ONLYOKX-USDT-SWAP": [("ONLYOKX", 1, 0)],

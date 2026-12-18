@@ -14,8 +14,11 @@ async def verify_signal(sid):
         return
     cfg = config.load()
     prices = await binance.fetch_prices_with_source(
-        [sig.get("coin")], cfg.get("proxy", ""))
+        [sig.get("coin")], cfg.get("proxy", ""),
+        known_sources={sig.get("coin"): sig.get("price_source")})
     price, source = prices.get(sig.get("coin"), (None, None))
+    if price is None and source:
+        return  # 本轮请求失败：保留现价与来源标注，下轮重试
     dist, verify, remove, was = binance.evaluate(sig, price)
     fields = {"price": price, "dist_pct": dist, "verify": verify,
               "price_source": source, "was_untriggered": was}
@@ -73,11 +76,17 @@ async def refresh_prices():
     coins = sorted({s["coin"] for s in board if s.get("coin")})
     if not coins:
         return 0
-    prices = await binance.fetch_prices_with_source(coins,
-                                                    cfg.get("proxy", ""))
+    known = {}
+    for s in board:
+        if s.get("price_source"):
+            known[s["coin"]] = s["price_source"]
+    prices = await binance.fetch_prices_with_source(
+        coins, cfg.get("proxy", ""), known_sources=known)
     removed = 0
     for sig in board:
         price, source = prices.get(sig.get("coin"), (None, None))
+        if price is None and source:
+            continue  # 请求失败轮：现价/来源标注保持不动
         dist, verify, remove, was = binance.evaluate(sig, price)
         fields = {"price": price, "dist_pct": dist, "verify": verify,
                   "price_source": source, "was_untriggered": was}

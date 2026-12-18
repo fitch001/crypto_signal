@@ -7,6 +7,7 @@ Prices are latest-trade price on every venue, converted back to
 signal terms for multiplier coins (1000PEPE etc.).
 """
 import asyncio
+import logging
 
 import httpx
 
@@ -51,58 +52,159 @@ def candidates(coin):
     return {"币安": [(sym, div)], "欧易": okx, "Bitget": bitget}
 
 
+log = logging.getLogger("signal-app.price")
+
+# Sticky source state per coin. A venue is only abandoned when it
+# explicitly says the symbol does not exist, several rounds in a row;
+# network/timeout/5xx/rate-limit failures keep the confirmed source
+# (price just pauses a round) instead of flapping the label to the
+# next venue. {coin: {"source", "invalid_streak", "rounds"}}
+_sticky = {}
+DEMOTE_AFTER = 3        # consecutive explicit-invalid rounds to demote
+PROMOTE_EVERY = 15      # rounds between re-probes of higher venues
+
+
+def reset_sticky():
+    _sticky.clear()
+
+
+# (status, price): status in ok | invalid (symbol does not exist) |
+# failed (network/timeout/5xx/rate-limit: no information about listing)
 async def _try_binance(client, sym):
     r = await client.get(f"{FAPI}/fapi/v1/ticker/price",
                          params={"symbol": sym})
-    if r.status_code != 200:
-        return None
-    return float(r.json()["price"])
+    if r.status_code == 200:
+        return "ok", float(r.json()["price"])
+    try:
+        code = r.json().get("code")
+    except Exception:
+        code = None
+    if code == -1121:            # Invalid symbol
+        return "invalid", None
+    return "failed", None
 
 
 async def _try_okx(client, inst):
     r = await client.get(f"{OKX}/api/v5/market/ticker",
                          params={"instId": inst})
     if r.status_code != 200:
-        return None
+        return "failed", None
     body = r.json()
+    code = str(body.get("code"))
     data = body.get("data") or []
-    if str(body.get("code")) != "0" or not data:
-        return None
-    return float(data[0]["last"])
+    if code == "0" and data:
+        return "ok", float(data[0]["last"])
+    if code == "51001":          # Instrument ID doesn't exist
+        return "invalid", None
+    return "failed", None        # e.g. 50011 rate limit
 
 
 async def _try_bitget(client, sym):
     r = await client.get(f"{BITGET}/api/v2/mix/market/ticker",
                          params={"symbol": sym,
                                  "productType": "USDT-FUTURES"})
-    if r.status_code != 200:
-        return None
-    body = r.json()
+    try:
+        body = r.json()
+    except Exception:
+        body = {}
+    code = str(body.get("code"))
     data = body.get("data") or []
-    if str(body.get("code")) != "00000" or not data:
-        return None
-    return float(data[0]["lastPr"])
+    if r.status_code == 200 and code == "00000" and data:
+        return "ok", float(data[0]["lastPr"])
+    if code in ("40034", "40768"):   # symbol does not exist
+        return "invalid", None
+    return "failed", None
 
 
 _TRY = {"币安": _try_binance, "欧易": _try_okx, "Bitget": _try_bitget}
 
 
-async def _fetch_one(client, coin):
-    """(price_in_signal_terms, source) or (None, None). Priority order;
-    a venue that errors or doesn't list the coin falls through."""
-    for source in SOURCES:
-        for sym, div in candidates(coin).get(source, []):
-            try:
-                raw = await _TRY[source](client, sym)
-            except Exception:
-                raw = None
-            if raw and raw > 0:
-                return raw / div, source
+async def _try_venue(client, coin, source):
+    """Try a venue's name variants: ok wins; invalid only when every
+    variant is explicitly invalid; any failure makes it failed."""
+    saw_failed = False
+    for sym, div in candidates(coin).get(source, []):
+        try:
+            status, raw = await _TRY[source](client, sym)
+        except Exception:
+            status, raw = "failed", None
+        if status == "ok" and raw and raw > 0:
+            return "ok", raw / div
+        if status == "failed":
+            saw_failed = True
+    return ("failed", None) if saw_failed else ("invalid", None)
+
+
+async def _fetch_one(client, coin, known_source=None):
+    """(price, source) with sticky source. price None + source set
+    means: keep last price/label, this round just failed. (None, None)
+    only when every venue explicitly lacks the coin."""
+    st = _sticky.setdefault(coin, {"source": None, "invalid_streak": 0,
+                                    "rounds": 0})
+    if st["source"] is None and known_source in SOURCES:
+        st["source"] = known_source     # seed from board after restart
+    st["rounds"] += 1
+    cur = st["source"]
+    if cur is None:
+        # Unconfirmed: walk priority order, but a failed (not invalid)
+        # venue stops the walk -- falling through on a network blip is
+        # exactly what made labels flap to 欧易/Bitget.
+        for source in SOURCES:
+            status, price = await _try_venue(client, coin, source)
+            if status == "ok":
+                st.update(source=source, invalid_streak=0)
+                return price, source
+            if status == "failed":
+                log.info("%s %s 请求失败（未确认来源），本轮不降级",
+                         coin, source)
+                return None, None
+        return None, None               # all explicitly invalid
+    # Confirmed source: low-frequency re-probe of higher venues so a
+    # coin newly listed on 币安 can be promoted back.
+    idx = SOURCES.index(cur)
+    if idx > 0 and st["rounds"] % PROMOTE_EVERY == 0:
+        for source in SOURCES[:idx]:
+            status, price = await _try_venue(client, coin, source)
+            if status == "ok":
+                log.info("%s 来源回升 %s -> %s（高优先级已上线）",
+                         coin, cur, source)
+                st.update(source=source, invalid_streak=0)
+                return price, source
+            if status == "failed":
+                break                   # no info; stay put
+    status, price = await _try_venue(client, coin, cur)
+    if status == "ok":
+        st["invalid_streak"] = 0
+        return price, cur
+    if status == "failed":
+        log.info("%s %s 请求失败，保留来源等下轮", coin, cur)
+        return None, cur
+    # Explicitly invalid at the confirmed venue: require consecutive
+    # rounds before demoting (delisting vs venue-side glitch).
+    st["invalid_streak"] += 1
+    if st["invalid_streak"] < DEMOTE_AFTER:
+        log.info("%s %s 明确无效 %d/%d 轮，暂保留来源",
+                 coin, cur, st["invalid_streak"], DEMOTE_AFTER)
+        return None, cur
+    for source in SOURCES[idx + 1:]:
+        status, price = await _try_venue(client, coin, source)
+        if status == "ok":
+            log.info("%s 来源迁移 %s -> %s（连续 %d 轮明确无效）",
+                     coin, cur, source, st["invalid_streak"])
+            st.update(source=source, invalid_streak=0)
+            return price, source
+        if status == "failed":
+            return None, cur            # keep label, retry next round
+    log.info("%s 三家均明确无效（原来源 %s 连续 %d 轮），标无核验",
+             coin, cur, st["invalid_streak"])
+    st.update(source=None, invalid_streak=0)
     return None, None
 
 
-async def fetch_prices_with_source(coins, proxy="", transport=None):
-    """Return {coin: (price or None, source or None)}."""
+async def fetch_prices_with_source(coins, proxy="", transport=None,
+                                   known_sources=None):
+    """Return {coin: (price or None, source or None)}; known_sources
+    seeds sticky state from the board (restart continuity)."""
     coins = list(dict.fromkeys(coins))
     out = {c: (None, None) for c in coins}
     todo = [c for c in coins if candidates(c)]
@@ -114,11 +216,13 @@ async def fetch_prices_with_source(coins, proxy="", transport=None):
     if transport is not None:
         kwargs["transport"] = transport
     sem = asyncio.Semaphore(8)
+    known_sources = known_sources or {}
 
     async with httpx.AsyncClient(**kwargs) as client:
         async def one(coin):
             async with sem:
-                out[coin] = await _fetch_one(client, coin)
+                out[coin] = await _fetch_one(
+                    client, coin, known_sources.get(coin))
         await asyncio.gather(*(one(c) for c in todo))
     return out
 
