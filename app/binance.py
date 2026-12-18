@@ -279,36 +279,59 @@ async def fetch_prices(coins, proxy=""):
     return {c: price for c, (price, _src) in got.items()}
 
 
-def evaluate(sig, price):
-    """Return (dist_pct, verify_text, remove_reason or None, was_untriggered)."""
+
+# 入场状态机 (v4.17): 只前进不回退; 已止盈/已止损为终态, 先到者胜。
+# 状态只作卡片标注, 不再触发自动下板 (移除由用户手动决定);
+# 12 小时过期仍由 db.board() 的时间窗执行。
+ENTRY_STATES = ("状态未知", "未入场", "已入场", "已止盈", "已止损")
+_STATE_RANK = {"状态未知": 0, "未入场": 1, "已入场": 2,
+               "已止盈": 3, "已止损": 3}
+
+
+def state_rank(state):
+    return _STATE_RANK.get(state, 0)
+
+
+def evaluate(sig, price, now=None):
+    """Return (dist_pct, verify_text, entry_state, entry_state_at).
+
+    限价单现价触及入场价/区间边缘=已入场 (做多 price<=区间上沿,
+    做空 price>=区间下沿); 市价单 (无入场价) 默认已入场; 入场后
+    触及第一止盈=已止盈、触及止损=已止损。价格跳空越过入场直达
+    止盈/止损区同样按终态记。无核验价且从未判定过=状态未知;
+    已有状态时无价不回退。"""
+    import time as _time
+    now = now or _time.time()
+    prev = sig.get("entry_state") or "状态未知"
+    prev_at = sig.get("entry_state_at")
     if price is None:
-        return None, "无核验", None, sig.get("was_untriggered", 0)
-    entry = sig.get("entry") or []
+        return None, "无核验", prev, prev_at
+    entry = [e for e in (sig.get("entry") or []) if e]
     dist = None
     if entry:
         nearest = min(entry, key=lambda e: abs(e - price))
         dist = (price - nearest) / nearest * 100 if nearest else None
-    direction, sl, tp = sig.get("direction"), sig.get("sl"), sig.get("tp") or []
-    remove = None
+    direction, sl, tp = sig.get("direction"), sig.get("sl"), \
+        [t for t in (sig.get("tp") or []) if t]
+    cand = "状态未知"
     if direction == "long":
         if sl and price <= sl:
-            remove = "stopped"
+            cand = "已止损"
         elif tp and price >= min(tp):
-            remove = "take_profit"
+            cand = "已止盈"
+        elif not entry or price <= max(entry):
+            cand = "已入场"
+        else:
+            cand = "未入场"
     elif direction == "short":
         if sl and price >= sl:
-            remove = "stopped"
+            cand = "已止损"
         elif tp and price <= max(tp):
-            remove = "take_profit"
-    # triggered: only remove if it was previously seen untriggered, so
-    # market-entry signals don't vanish the moment they arrive.
-    was = sig.get("was_untriggered", 0)
-    if entry and direction in ("long", "short") and not remove:
-        crossed = price <= max(entry) if direction == "long" else price >= min(entry)
-        if crossed and was:
-            remove = "triggered"
-        elif not crossed:
-            was = 1
-    verify = {"stopped": "已过止损", "take_profit": "已到止盈",
-              "triggered": "已触发"}.get(remove, "已核验")
-    return dist, verify, remove, was
+            cand = "已止盈"
+        elif not entry or price >= min(entry):
+            cand = "已入场"
+        else:
+            cand = "未入场"
+    if state_rank(cand) > state_rank(prev):
+        return dist, "已核验", cand, now
+    return dist, "已核验", prev, prev_at

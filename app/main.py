@@ -20,12 +20,10 @@ async def verify_signal(sid):
     price, source = prices.get(sig.get("coin"), (None, None))
     if price is None and source:
         return  # 本轮请求失败：保留现价与来源标注，下轮重试
-    dist, verify, remove, was = binance.evaluate(sig, price)
-    fields = {"price": price, "dist_pct": dist, "verify": verify,
-              "price_source": source, "was_untriggered": was}
-    if remove:
-        fields.update(dismissed=1, remove_reason=remove)
-    db.update(sid, **fields)
+    dist, verify, estate, estate_at = binance.evaluate(sig, price)
+    db.update(sid, price=price, dist_pct=dist, verify=verify,
+              price_source=source, entry_state=estate,
+              entry_state_at=estate_at)
 
 
 def _board_url(cfg):
@@ -70,8 +68,10 @@ async def on_new(sid):
 
 
 async def refresh_prices():
-    """Refresh prices (币安>欧易>Bitget) + lifecycle cleanup.
-    Returns number of signals removed by lifecycle rules."""
+    """Refresh prices (币安>欧易>Bitget) + 入场状态判定.
+    Returns number of signals whose entry state advanced.
+    v4.17 起已入场/已止盈/已止损只标注不下板; 12 小时过期仍
+    由 db.board() 时间窗执行, 移除其余全由用户手动决定."""
     cfg = config.load()
     board = db.active_for_pricing()
     coins = sorted({s["coin"] for s in board if s.get("coin")})
@@ -83,29 +83,28 @@ async def refresh_prices():
             known[s["coin"]] = s["price_source"]
     prices = await binance.fetch_prices_with_source(
         coins, cfg.get("proxy", ""), known_sources=known)
-    removed = 0
+    advanced = 0
     for sig in board:
         price, source = prices.get(sig.get("coin"), (None, None))
         if price is None and source:
             continue  # 请求失败轮：现价/来源标注保持不动
-        dist, verify, remove, was = binance.evaluate(sig, price)
-        fields = {"price": price, "dist_pct": dist, "verify": verify,
-                  "price_source": source, "was_untriggered": was}
-        if remove:
-            fields.update(dismissed=1, remove_reason=remove)
-            removed += 1
-        db.update(sig["id"], **fields)
+        dist, verify, estate, estate_at = binance.evaluate(sig, price)
+        if estate != (sig.get("entry_state") or "状态未知"):
+            advanced += 1
+        db.update(sig["id"], price=price, dist_pct=dist, verify=verify,
+                  price_source=source, entry_state=estate,
+                  entry_state_at=estate_at)
     state.broadcast("refresh", {})
-    return removed
+    return advanced
 
 
 async def price_loop():
     while True:
-        await asyncio.sleep(20)
         try:
-            await refresh_prices()
+            await refresh_prices()   # 启动先跑一轮: 旧信号按现价判定状态
         except Exception:
             pass
+        await asyncio.sleep(20)
 
 
 async def binance_fast_loop():
@@ -155,10 +154,10 @@ async def binance_fast_loop():
             await asyncio.sleep(5)
 
 
-# 行情流下板确认：同一移除原因持续成立且距首次≥1 秒才下板（刷价已
-# 提速到 200ms，不能再按次数计），避免单笔插针抖动误判；
-# 20 秒 REST 轮询仍作兜底对账。
-_feed_remove_streak = {}   # id -> (reason, first_monotonic)
+# 行情流状态确认：状态前进 (如已入场->已止损) 须同一候选状态
+# 持续成立≥1 秒才落库（刷价 200ms 一刷，不能按次数计），避免
+# 单笔插针把终态误判且只前进不回退；20 秒 REST 轮询兜底对账。
+_feed_state_streak = {}    # id -> (candidate_state, first_monotonic)
 _feed_db_write = {}        # id -> last db write monotonic (写库节流 1s)
 
 
@@ -170,39 +169,43 @@ async def on_feed_prices(prices, source="币安"):
     board = [s for s in db.active_for_pricing()
              if s.get("coin") in prices
              and (s.get("price_source") or source) == source]
-    updates, removed = [], []
+    updates = []
+    state_changed = []
     for sig in board:
         price = prices[sig["coin"]]
-        dist, verify, remove, was = binance.evaluate(sig, price)
-        fields = {"price": price, "dist_pct": dist, "verify": verify,
-                  "price_source": source, "was_untriggered": was}
-        if remove:
+        dist, verify, estate, estate_at = binance.evaluate(sig, price)
+        prev = sig.get("entry_state") or "状态未知"
+        if (binance.state_rank(estate) > binance.state_rank(prev)
+                and not (prev == "状态未知" and estate == "未入场")):
             now = time.monotonic()
-            streak = _feed_remove_streak.get(sig["id"])
-            if not streak or streak[0] != remove:
-                streak = (remove, now)
-                _feed_remove_streak[sig["id"]] = streak
+            streak = _feed_state_streak.get(sig["id"])
+            if not streak or streak[0] != estate:
+                streak = (estate, now)
+                _feed_state_streak[sig["id"]] = streak
             if now - streak[1] >= 1.0:
-                fields.update(dismissed=1, remove_reason=remove)
-                removed.append(sig["id"])
-                _feed_remove_streak.pop(sig["id"], None)
+                _feed_state_streak.pop(sig["id"], None)
+                state_changed.append(sig["id"])
             else:
-                verify = "已核验"   # 待确认，先不显示已触发/已过止损
-                fields["verify"] = verify
+                estate, estate_at = prev, sig.get("entry_state_at")
         else:
-            _feed_remove_streak.pop(sig["id"], None)
-        # 广播 200ms 一刷，写库节流 1 秒（下板立即写）
+            _feed_state_streak.pop(sig["id"], None)
+        fields = {"price": price, "dist_pct": dist, "verify": verify,
+                  "price_source": source, "entry_state": estate,
+                  "entry_state_at": estate_at}
+        # 广播 200ms 一刷，写库节流 1 秒（状态变更立即写）
         now = time.monotonic()
-        if (sig["id"] in removed
+        if (sig["id"] in state_changed
                 or now - _feed_db_write.get(sig["id"], 0) >= 1.0):
             _feed_db_write[sig["id"]] = now
             db.update(sig["id"], **fields)
         updates.append({"id": sig["id"], "price": price,
                         "dist_pct": dist, "verify": verify,
-                        "price_source": source})
+                        "price_source": source, "entry_state": estate,
+                        "entry_state_at": estate_at})
     if updates or prices:
         # ticks: 原始币种价格，图表页用它逐秒更新当前 K 线
-        state.broadcast("prices", {"updates": updates, "removed": removed,
+        state.broadcast("prices", {"updates": updates,
+                                   "state_changed": state_changed,
                                    "source": source, "ticks": prices})
 
 
@@ -383,7 +386,7 @@ _refresh_lock = asyncio.Lock()
 
 @app.post("/api/refresh")
 async def manual_refresh():
-    """立刻刷新: TG 历史补抓 + 观潮立即轮询 + 币安价格刷新/生命周期清理。"""
+    """立刻刷新: TG 历史补抓 + 观潮立即轮询 + 价格刷新/入场状态判定。"""
     if _refresh_lock.locked():
         return {"ok": True, "busy": True, "new_tg": 0, "new_kol": 0,
                 "new_signals": 0}
@@ -410,14 +413,14 @@ async def manual_refresh():
             except Exception as e:
                 kol_error = str(e)[:200]
                 state.set_status("kol", "轮询出错", kol_error)
-        removed = 0
+        advanced = 0
         try:
-            removed = await refresh_prices()
+            advanced = await refresh_prices()
         except Exception:
             pass
         state.broadcast("refresh", {})
         return {"ok": True, "new_tg": new_tg, "new_kol": new_kol,
-                "new_signals": new_tg + new_kol, "removed": removed,
+                "new_signals": new_tg + new_kol, "state_advanced": advanced,
                 "tg_error": tg_error, "kol_error": kol_error,
                 "status": state.status}
 

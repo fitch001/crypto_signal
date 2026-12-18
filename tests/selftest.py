@@ -74,19 +74,42 @@ assert binance.symbol_for("PEPE") == ("1000PEPEUSDT", 1000)
 assert binance.symbol_for("XAU") == ("XAUUSDT", 1)  # TradFi perp, checked for real
 assert binance.symbol_for("NVDA") == ("NVDAUSDT", 1)
 assert binance.candidates("XAU")["欧易"] == [("XAU-USDT-SWAP", 1)]
-sig = {"direction": "long", "entry": [45000], "sl": 44000, "tp": [47500],
-       "was_untriggered": 0}
-dist, verify, remove, was = binance.evaluate(sig, 46000)
-assert remove is None and was == 1 and abs(dist - 2.222) < 0.01, (dist, remove, was)
-sig["was_untriggered"] = was
-_, _, remove, _ = binance.evaluate(sig, 44900)
-assert remove == "triggered"
-_, _, remove, _ = binance.evaluate(sig, 43900)
-assert remove == "stopped"
-_, _, remove, _ = binance.evaluate(sig, 47600)
-assert remove == "take_profit"
-_, verify, remove, _ = binance.evaluate(sig, None)
-assert verify == "无核验" and remove is None
+# v4.17 入场状态机: 未入场->已入场->已止盈/已止损, 只前进不回退
+sig = {"direction": "long", "entry": [45000], "sl": 44000, "tp": [47500]}
+dist, verify, estate, eat = binance.evaluate(sig, 46000, now=1000)
+assert estate == "未入场" and eat == 1000 and abs(dist - 2.222) < 0.01
+sig.update(entry_state=estate, entry_state_at=eat)
+_, _, estate, eat = binance.evaluate(sig, 44900, now=2000)
+assert estate == "已入场" and eat == 2000
+sig.update(entry_state=estate, entry_state_at=eat)
+# 价格回到入场上方: 不回退
+_, _, estate, eat = binance.evaluate(sig, 46000, now=3000)
+assert estate == "已入场" and eat == 2000
+_, _, estate, eat = binance.evaluate(sig, 43900, now=4000)
+assert estate == "已止损" and eat == 4000
+sig.update(entry_state=estate, entry_state_at=eat)
+# 终态后涨到止盈也不改 (先到者胜)
+_, _, estate, eat = binance.evaluate(sig, 47600, now=5000)
+assert estate == "已止损" and eat == 4000
+# 无价: 已有状态不回退; 从未判定=状态未知
+_, verify, estate, _ = binance.evaluate(sig, None)
+assert verify == "无核验" and estate == "已止损"
+_, verify, estate, eat = binance.evaluate({"direction": "long"}, None)
+assert verify == "无核验" and estate == "状态未知" and eat is None
+# 市价单默认已入场; 区间单触边缘入场; 做空镜像
+assert binance.evaluate({"direction": "long", "entry": []}, 100)[2] == "已入场"
+assert binance.evaluate({"direction": "long", "entry": [90, 95]},
+                        95)[2] == "已入场"
+assert binance.evaluate({"direction": "long", "entry": [90, 95]},
+                        96)[2] == "未入场"
+assert binance.evaluate({"direction": "short", "entry": [105, 110],
+                         "sl": 115, "tp": [90, 95]}, 104)[2] == "未入场"
+assert binance.evaluate({"direction": "short", "entry": [105, 110],
+                         "sl": 115, "tp": [90, 95]}, 105)[2] == "已入场"
+assert binance.evaluate({"direction": "short", "entry": [105],
+                         "sl": 115, "tp": [90, 95]}, 95)[2] == "已止盈"
+assert binance.evaluate({"direction": "short", "entry": [105],
+                         "sl": 115, "tp": [90]}, 116)[2] == "已止损"
 print("binance evaluate ok")
 
 # 3) kol item mapping
@@ -800,7 +823,7 @@ async def _feed_ack_no_tick_scenario():
 asyncio.run(_feed_ack_no_tick_scenario())
 print("feed ack-no-tick route rotation ok")
 
-# 10e) feed price flush: updates board + broadcast; removal needs 2 ticks
+# 10e) feed price flush: 状态标注不下板; 状态前进须持续>=1s 确认防插针
 assert db.insert({"id": "tg:feed:1", "source": "tg", "source_name": "测试",
                   "coin": "BTC", "direction": "long", "entry": [45000],
                   "sl": 44000, "tp": [47500], "signal_time": now})
@@ -810,22 +833,31 @@ _msg = _q.get_nowait()
 assert _msg["event"] == "prices"
 assert _msg["data"]["updates"][0]["price"] == 46000.0
 assert db.get("tg:feed:1")["price"] == 46000.0
-# first tick through stop: not yet removed (anti-jitter confirmation)
-asyncio.run(app_main.on_feed_prices({"BTC": 43900.0}))
+assert db.get("tg:feed:1")["entry_state"] == "未入场"
+# 触及入场: 首 tick 待确认, 状态暂不变, 更不下板
+asyncio.run(app_main.on_feed_prices({"BTC": 44900.0}))
+assert db.get("tg:feed:1")["entry_state"] == "未入场"
 assert db.get("tg:feed:1")["dismissed"] == 0
-# price recovers: streak resets
+# 价格恢复: 确认计时重置
 asyncio.run(app_main.on_feed_prices({"BTC": 45500.0}))
+asyncio.run(app_main.on_feed_prices({"BTC": 44900.0}))
+assert db.get("tg:feed:1")["entry_state"] == "未入场"
+# 持续成立>=1s: 状态前进到已入场并广播, 信号仍在板
+_c, _t0 = app_main._feed_state_streak["tg:feed:1"]
+app_main._feed_state_streak["tg:feed:1"] = (_c, _t0 - 1.1)
+asyncio.run(app_main.on_feed_prices({"BTC": 44800.0}))
+assert db.get("tg:feed:1")["entry_state"] == "已入场"
+assert db.get("tg:feed:1")["entry_state_at"]
+assert db.get("tg:feed:1")["dismissed"] == 0
+assert "tg:feed:1" in [x["id"] for x in db.board()]
+# 跌破止损同理: 确认后标已止损, 仍不自动移除 (用户手动决定)
 asyncio.run(app_main.on_feed_prices({"BTC": 43900.0}))
-assert db.get("tg:feed:1")["dismissed"] == 0
-# still through stop but <1s since first: not yet removed (anti-spike)
+_c, _t0 = app_main._feed_state_streak["tg:feed:1"]
+app_main._feed_state_streak["tg:feed:1"] = (_c, _t0 - 1.1)
 asyncio.run(app_main.on_feed_prices({"BTC": 43800.0}))
+assert db.get("tg:feed:1")["entry_state"] == "已止损"
 assert db.get("tg:feed:1")["dismissed"] == 0
-# sustained >=1s: removed + broadcast
-_r, _t0 = app_main._feed_remove_streak["tg:feed:1"]
-app_main._feed_remove_streak["tg:feed:1"] = (_r, _t0 - 1.1)
-asyncio.run(app_main.on_feed_prices({"BTC": 43800.0}))
-assert db.get("tg:feed:1")["dismissed"] == 1
-assert db.get("tg:feed:1")["remove_reason"] == "stopped"
+assert "tg:feed:1" in [x["id"] for x in db.board()]
 state.unsubscribe(_q)
 print("feed flush ok")
 
@@ -1439,7 +1471,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.16", state.VERSION
+assert state.VERSION == "4.17", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1519,4 +1551,20 @@ for _hook16 in ("评分 ", "置信度", "entry_status", "market_state",
                 "default_llm_prompt", "llm_prompt_is_default"):
     assert _hook16 in _html10, _hook16
 print("v4.16 prompt V2 + indicators ok")
+
+# v4.17: 入场状态徽章 + 状态筛选; 12 小时过期保留, 触发类不下板
+for _hook17 in ("stateBadge", "stateOf", "f-state", "全部状态",
+                "未入场", "已入场", "已止盈", "已止损", "状态未知",
+                "data-state-for", "entry_state", "st-total-d",
+                "12 小时自动过期", "移除由你决定", "state_changed"):
+    assert _hook17 in _html10, _hook17
+assert "12 小时内未触发" not in _html10
+# 12 小时时间窗仍在: 超龄信号不在板 (无论状态)
+assert db.insert({"id": "tg:old:1", "source": "tg", "source_name": "测试",
+                  "coin": "ETH", "direction": "long", "entry": [1500],
+                  "sl": 1400, "tp": [1700],
+                  "signal_time": now - 13 * 3600})
+assert "tg:old:1" not in [x["id"] for x in db.board()]
+db.dismiss("tg:old:1")
+print("v4.17 entry-state badge + filter ok")
 print("ALL SELFTESTS PASSED")

@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS signals(
   dismissed INTEGER DEFAULT 0, remove_reason TEXT,
   price REAL, dist_pct REAL, verify TEXT, price_source TEXT,
   analysis TEXT, analysis_status TEXT DEFAULT 'pending',
-  was_untriggered INTEGER DEFAULT 0
+  was_untriggered INTEGER DEFAULT 0,
+  entry_state TEXT, entry_state_at REAL
 );
 CREATE TABLE IF NOT EXISTS chats(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,6 +34,10 @@ def conn():
         cols = {r[1] for r in _conn.execute("PRAGMA table_info(signals)")}
         if "price_source" not in cols:   # migrate pre-v3.9 databases
             _conn.execute("ALTER TABLE signals ADD COLUMN price_source TEXT")
+        if "entry_state" not in cols:    # migrate pre-v4.17 databases
+            _conn.execute("ALTER TABLE signals ADD COLUMN entry_state TEXT")
+            _conn.execute(
+                "ALTER TABLE signals ADD COLUMN entry_state_at REAL")
         _conn.commit()
     return _conn
 

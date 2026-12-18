@@ -128,6 +128,10 @@ table.kv td:first-child{color:var(--muted);width:170px}
 .tag.good{background:rgba(46,189,133,.13);color:#4ade9e;border:1px solid rgba(46,189,133,.45)}
 .tag.mid{background:rgba(240,185,11,.12);color:#ffd34d;border:1px solid rgba(240,185,11,.45)}
 .tag.bad{background:rgba(246,70,93,.12);color:#ff8b9a;border:1px solid rgba(246,70,93,.45)}
+.tag.st-wait{background:rgba(88,140,255,.12);color:#8ab4ff;border:1px solid rgba(88,140,255,.45)}
+.tag.st-in{background:rgba(46,189,133,.16);color:#4ade9e;border:1px solid rgba(46,189,133,.6)}
+.tag.st-tp{background:rgba(240,185,11,.16);color:#ffd34d;border:1px solid rgba(240,185,11,.6)}
+.tag.st-sl{background:rgba(246,70,93,.16);color:#ff8b9a;border:1px solid rgba(246,70,93,.6)}
 .time{margin-left:auto;color:var(--faint);font-size:12.5px;font-variant-numeric:tabular-nums}
 .ctx{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);
  border-radius:10px;padding:10px 13px;font-size:13px;white-space:pre-wrap;
@@ -268,7 +272,7 @@ textarea{min-height:150px;line-height:1.6}
     <div class="grp">系统</div>
     <a data-view="settings" onclick="show('settings')">⚙<span class="lbl">设置</span></a>
   </nav>
-  <div class="foot">数据存本机 · 不推送<br>12 小时自动下板</div>
+  <div class="foot">数据存本机 · 不推送<br>12 小时自动过期<br>入场状态只标注，移除由你决定</div>
 </aside>
 <div id="main">
   <div id="topbar">
@@ -296,7 +300,7 @@ textarea{min-height:150px;line-height:1.6}
     <!-- 总览 -->
     <section class="view on" id="view-overview">
       <div class="stats">
-        <div class="stat"><div class="t">在板信号</div><div class="v" id="st-total">0</div><div class="d">12 小时内未触发</div></div>
+        <div class="stat"><div class="t">在板信号</div><div class="v" id="st-total">0</div><div class="d" id="st-total-d">12 小时内</div></div>
         <div class="stat"><div class="t">TG 信号</div><div class="v" id="st-tg">0</div><div class="d" id="st-tg-d">—</div></div>
         <div class="stat"><div class="t">观潮信号</div><div class="v" id="st-kol">0</div><div class="d" id="st-kol-d">—</div></div>
         <div class="stat"><div class="t">AI 判可行 / 谨慎</div><div class="v" id="st-good">0</div><div class="d" id="st-good-d">—</div></div>
@@ -312,6 +316,9 @@ textarea{min-height:150px;line-height:1.6}
           <option value="long">只看做多</option><option value="short">只看做空</option></select>
         <select id="f-verdict" onchange="renderList()"><option value="">全部结论</option>
           <option>可行</option><option>谨慎可行</option><option>不可行</option></select>
+        <select id="f-state" onchange="renderList()"><option value="">全部状态</option>
+          <option>未入场</option><option>已入场</option><option>已止盈</option>
+          <option>已止损</option><option>状态未知</option></select>
         <select id="f-sort" onchange="renderList()"><option value="">默认排序</option>
           <option value="score">按评分从高到低</option></select>
         <span style="color:#8a94a6;font-size:12.5px" id="list-count"></span>
@@ -461,6 +468,15 @@ async function copyCoin(coin,btn){
   setTimeout(()=>{btn.textContent=old;btn.classList.remove('done');},1200);}
  else toast('复制失败，请手动复制 '+coin);}
 function verdictOf(s){return (s.analysis&&s.analysis.verdict)||'';}
+function stateOf(s){return s.entry_state||'状态未知';}
+function stateBadge(s){
+ const st=stateOf(s);
+ const cls={'未入场':'st-wait','已入场':'st-in','已止盈':'st-tp','已止损':'st-sl'}[st]||'src';
+ let label=st;
+ if(st!='未入场'&&st!='状态未知'&&s.entry_state_at){
+  const d=new Date(s.entry_state_at*1000);
+  label+=' · '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
+ return `<span class="tag ${cls}" data-state-for="${s.id}" title="入场状态（价格流实时判定，只标注不自动移除）">${label}</span>`;}
 function analysisHtml(s){
  if(s.analysis_status=='unconfigured')return '<div class="analysis">AI 分析：未配置大模型接口（去设置页填写后可点「重新分析」）</div>';
  if(s.analysis_status=='running'||s.analysis_status=='pending')return '<div class="analysis">AI 分析中…</div>';
@@ -494,7 +510,7 @@ function card(s){
  const dist=typeof s.dist_pct=='number'&&isFinite(s.dist_pct)?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
  const sel=SELECTED.has(s.id);
- return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}
+ return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}
  <span class="tag src">${s.source=='tg'?'TG':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time">${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
@@ -514,9 +530,10 @@ function safeCard(s){try{return card(s||{});}catch(e){return '<div class="card">
 function currentList(){ /* 当前页实际显示的信号（全选范围） */
  if(VIEW=='overview')return SIGNALS.slice(0,5);
  let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW);
- const fd=$('f-dir').value,fv=$('f-verdict').value;
+ const fd=$('f-dir').value,fv=$('f-verdict').value,fst=$('f-state').value;
  if(fd)list=list.filter(s=>s.direction==fd);
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
+ if(fst)list=list.filter(s=>stateOf(s)==fst);
  const fs=$('f-sort');if(fs&&fs.value=='score')
   list=list.slice().sort((x,y)=>scoreOf(y)-scoreOf(x));
  return list;}
@@ -559,6 +576,9 @@ function renderOverview(){
  const tg=SIGNALS.filter(s=>s.source=='tg'),kol=SIGNALS.filter(s=>s.source=='kol');
  const good=SIGNALS.filter(s=>['可行','谨慎可行'].includes(verdictOf(s)));
  $('st-total').textContent=SIGNALS.length;
+ const cntSt=st=>SIGNALS.filter(s=>stateOf(s)==st).length;
+ $('st-total-d').textContent='12 小时内 · 未入场 '+cntSt('未入场')+' · 已入场 '+cntSt('已入场')
+  +' · 已止盈 '+cntSt('已止盈')+' · 已止损 '+cntSt('已止损');
  $('st-tg').textContent=tg.length;$('st-kol').textContent=kol.length;
  $('st-good').textContent=good.length;
  $('st-good-d').textContent='不可行 '+SIGNALS.filter(s=>verdictOf(s)=='不可行').length+' 条';
@@ -647,8 +667,8 @@ async function manualRefresh(){
   let msg='刷新完成';
   if(r.new_tg)msg+=`，TG 新增 ${r.new_tg} 条`;
   if(r.new_kol)msg+=`，观潮新增 ${r.new_kol} 条`;
-  if(r.removed)msg+=`，下板 ${r.removed} 条`;
-  if(!r.new_tg&&!r.new_kol&&!r.removed)msg+='，无新信号';
+  if(r.state_advanced)msg+=`，状态更新 ${r.state_advanced} 条`;
+  if(!r.new_tg&&!r.new_kol&&!r.state_advanced)msg+='，无新信号';
   if(r.tg_error)msg+='（TG：'+r.tg_error+'）';
   if(r.kol_error)msg+='（观潮：'+r.kol_error+'）';
   toast(msg);$('refresh-note').textContent=msg;
@@ -1304,14 +1324,15 @@ setInterval(()=>{if(VIEW=='chart'&&CHART.inited
  &&Date.now()-CHART.lastLoad>60000)loadChart(true);},20000);
 refresh();setInterval(refresh,30000);
 /* ===== 行情流价格（节流渲染：200ms 最多刷一次 DOM） ===== */
-let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_REMOVED=false;
+let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_STATE_CHANGED=false;
 function applyPrices(){
  PRICE_TIMER=null;
  const q=PRICE_QUEUE;PRICE_QUEUE={};
  for(const id in q){
   const u=q[id];const sig=SIGNALS.find(x=>x.id==id);
   const prev=sig?sig.price:null;
-  if(sig){sig.price=u.price;sig.dist_pct=u.dist_pct;sig.verify=u.verify;sig.price_source=u.price_source;}
+  if(sig){sig.price=u.price;sig.dist_pct=u.dist_pct;sig.verify=u.verify;sig.price_source=u.price_source;
+   if(u.entry_state){sig.entry_state=u.entry_state;sig.entry_state_at=u.entry_state_at;}}
   document.querySelectorAll(`[data-price-for="${CSS.escape(id)}"]`).forEach(el=>{
    el.textContent=u.price!=null?u.price:'—';
    if(prev!=null&&u.price!=null&&u.price!=prev){
@@ -1322,13 +1343,15 @@ function applyPrices(){
    el.textContent=u.price!=null?(u.price_source||'币安'):'';});
   document.querySelectorAll(`[data-dist-for="${CSS.escape(id)}"]`).forEach(el=>{
    const d=u.dist_pct!=null?`距入场 ${u.dist_pct>0?'+':''}${u.dist_pct.toFixed(2)}%`:'';
-   el.textContent=d+' '+(u.verify||'');});}
- if(PRICE_REMOVED){PRICE_REMOVED=false;refresh();}}
+   el.textContent=d+' '+(u.verify||'');});
+  if(sig&&u.entry_state)document.querySelectorAll(`[data-state-for="${CSS.escape(id)}"]`)
+   .forEach(el=>{el.outerHTML=stateBadge(sig);});}
+ if(PRICE_STATE_CHANGED){PRICE_STATE_CHANGED=false;refresh();}}
 function onPrices(e){
  try{const d=JSON.parse(e.data);
   if(d.ticks)onChartTick(d.source,d.ticks);
   (d.updates||[]).forEach(u=>PRICE_QUEUE[u.id]=u);
-  if(d.removed&&d.removed.length)PRICE_REMOVED=true;
+  if(d.state_changed&&d.state_changed.length)PRICE_STATE_CHANGED=true;
   if(!PRICE_TIMER)PRICE_TIMER=setTimeout(applyPrices,200);
  }catch(_){}}
 const es=new EventSource('/api/events');es.addEventListener('new',refresh);
