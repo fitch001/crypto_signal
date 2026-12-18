@@ -319,6 +319,7 @@ textarea{min-height:150px;line-height:1.6}
         <div class="stat"><div class="t">在板信号</div><div class="v" id="st-total">0</div><div class="d" id="st-total-d">12 小时内</div></div>
         <div class="stat"><div class="t">TG 信号</div><div class="v" id="st-tg">0</div><div class="d" id="st-tg-d">—</div></div>
         <div class="stat"><div class="t">观潮信号</div><div class="v" id="st-kol">0</div><div class="d" id="st-kol-d">—</div></div>
+        <div class="stat"><div class="t">SafeXTM 信号</div><div class="v" id="st-webmon">0</div><div class="d" id="st-webmon-d">—</div></div>
         <div class="stat"><div class="t">AI 判可行 / 谨慎</div><div class="v" id="st-good">0</div><div class="d" id="st-good-d">—</div></div>
       </div>
       <div class="panel"><h3>数据源状态</h3><table class="kv" id="status-table"></table></div>
@@ -630,18 +631,22 @@ function renderList(){
  $('signal-list').innerHTML=list.length?list.map(safeCard).join('')
   :'<div class="empty">暂无信号（12 小时内）。点右上角「立刻刷新」可立即拉一轮观潮并刷新价格。</div>';}
 function renderOverview(){
- const tg=SIGNALS.filter(s=>s.source=='tg'),kol=SIGNALS.filter(s=>s.source=='kol');
+ const tg=SIGNALS.filter(s=>s.source=='tg'),kol=SIGNALS.filter(s=>s.source=='kol'),wmSig=SIGNALS.filter(s=>s.source=='safextm');
  const good=SIGNALS.filter(s=>['可行','谨慎可行'].includes(verdictOf(s)));
  $('st-total').textContent=SIGNALS.length;
  const cntSt=st=>SIGNALS.filter(s=>stateOf(s)==st).length;
  $('st-total-d').textContent='12 小时内 · 未入场 '+cntSt('未入场')+' · 已入场 '+cntSt('已入场')
   +' · 已止盈 '+cntSt('已止盈')+' · 已止损 '+cntSt('已止损');
- $('st-tg').textContent=tg.length;$('st-kol').textContent=kol.length;
+ $('st-tg').textContent=tg.length;$('st-kol').textContent=kol.length;$('st-webmon').textContent=wmSig.length;
  $('st-good').textContent=good.length;
  $('st-good-d').textContent='不可行 '+SIGNALS.filter(s=>verdictOf(s)=='不可行').length+' 条';
  for(const k of['tg','kol']){
   const st=STATUS[k]||{};
   $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
+ const wmSt=STATUS.webmon||{};
+ const wmFresh=wmSt.last_seen&&(Date.now()/1000-wmSt.last_seen<90);
+ $('st-webmon-d').textContent=(wmFresh?'已连接':(wmSt.state||'未连接'))
+  +(wmSt.received?' · 已收 '+wmSt.received+' 条':'');
  const feedRows=['币安','欧易','Bitget'].map(src=>{
   const st=(STATUS.feeds||{})[src]||{};const ok=st.state=='已连接';
   const note=ok?('订阅 '+(st.symbols||0)+' 个币种 · '+(st.ticks_per_min||0)+' tick/分'+(st.last_tick_at?' · 最近 '+ago(st.last_tick_at):' · 尚无 tick'))
@@ -657,7 +662,14 @@ function renderOverview(){
   return `<tr><td>${k=='tg'?'Telegram 监听':'观潮轮询'}</td>
   <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
-  <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('')+feedRows;
+  <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('')
+ +(()=>{const st=STATUS.webmon||{};
+   const fresh=st.last_seen&&(Date.now()/1000-st.last_seen<90);
+   return `<tr><td>SafeXTM 网页监控</td>
+   <td><span class="tag ${fresh?'good':'bad'}">${esc(fresh?'已连接':(st.state||'未连接'))}</span>
+   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
+   <td style="color:#8a94a6;width:180px">${st.last_seen?'心跳 '+ago(st.last_seen)+' · 已收 '+(st.received||0)+' 条':'等浏览器脚本心跳'}</td></tr>`;})()
+ +feedRows;
  const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};
  const reasons=Object.entries(dg.reject_reasons||{}).sort((a,b)=>b[1]-a[1])
