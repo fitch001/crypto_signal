@@ -109,6 +109,75 @@ def live_position_event(text):
     return "快照" if has_snapshot else None
 
 
+def _live_num(seg, *labels):
+    for label in labels:
+        m = re.search(label + r"[^0-9+\-]{0,6}([+\-]?\d[\d,]*(?:\.\d+)?)",
+                      seg or "")
+        if m:
+            try:
+                return float(m.group(1).replace(",", ""))
+            except ValueError:
+                pass
+    return None
+
+
+def parse_live_event(text):
+    """解析实盘监控的仓位变动事件（加仓/减仓/平仓/清仓），供挂到
+    原开仓卡上显示。非此类事件返回 None。顶部事件段取成交均价/
+    数量/仓位变化，快照段只取同币种那一块的开仓均价（新均价）/
+    标记价格/浮动盈亏/杠杆，其余持仓不解析。"""
+    event = live_position_event(text)
+    if event not in ("加仓", "减仓", "平仓", "清仓"):
+        return None
+    head = strip_snapshot(text)
+    coin = find_coin(head)
+    lm, sm = DIR_LONG.search(head), DIR_SHORT.search(head)
+    direction = None
+    if lm and sm:
+        direction = "long" if lm.start() <= sm.start() else "short"
+    elif lm:
+        direction = "long"
+    elif sm:
+        direction = "short"
+    if not coin or not direction:
+        return None
+    pos_from = pos_to = None
+    m = re.search(r"(?:仓位变化|倉位變化)[^0-9]{0,6}([\d,]+(?:\.\d+)?)"
+                  r"\s*(?:→|->|➔|至)\s*([\d,]+(?:\.\d+)?)", head)
+    if m:
+        pos_from = float(m.group(1).replace(",", ""))
+        pos_to = float(m.group(2).replace(",", ""))
+    out = {"event": event, "coin": coin, "direction": direction,
+           "qty": _live_num(head, event + "数量", event + "數量"),
+           "price": _live_num(head, "成交均价", "成交均價",
+                              "成交价", "成交價"),
+           "pos_from": pos_from, "pos_to": pos_to,
+           "avg_price": None, "mark_price": None, "pnl": None,
+           "leverage": None}
+    # 已实现盈亏（平仓播报若带）优先于快照浮动盈亏
+    realized = _live_num(head, "已实现盈亏", "已實現盈虧",
+                         "实现盈亏", "實現盈虧")
+    if realized is not None:
+        out["pnl"] = realized
+    snap_m = SNAPSHOT_RE.search(text)
+    if snap_m:
+        snap = text[snap_m.end():]
+        # 同币种持仓块：币种：ANTUSDT｜10x 全仓 ... 到下一个币种块
+        for block in re.split(r"(?=币种[:：]|幣種[:：])", snap):
+            if not re.match(r"(?:币种|幣種)[:：]\s*" + re.escape(coin)
+                            + r"(?:USDT|USD)?\b", block, re.I):
+                continue
+            lev = re.search(r"[｜|]\s*([^\n]+)", block)
+            if lev:
+                out["leverage"] = lev.group(1).strip()[:20]
+            out["avg_price"] = _live_num(block, "开仓均价", "開倉均價")
+            out["mark_price"] = _live_num(block, "标记价格", "標記價格")
+            if out["pnl"] is None:
+                out["pnl"] = _live_num(block, "浮动盈亏", "浮動盈虧")
+            break
+    return out
+
+
 def _is_close_broadcast(text):
     """平仓播报且无新开单内容 -> True（不上板）。"""
     m = CLOSE_RE.search(text)

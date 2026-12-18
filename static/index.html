@@ -143,6 +143,21 @@ table.kv td:first-child{color:var(--muted);width:170px}
 .levels .price b.down{color:var(--green)}
 .analysis{margin-top:11px;border-top:1px dashed var(--line);padding-top:11px;
  font-size:13.5px;line-height:1.75;color:#b9c9dc}
+/* ===== 实盘动态（加仓/减仓/平仓挂原开仓卡） ===== */
+.live-events{margin-top:11px;background:rgba(240,185,11,.05);
+ border:1px solid rgba(240,185,11,.22);border-radius:10px;padding:9px 13px}
+.live-events .lh{font-size:12px;color:var(--amber);font-weight:700;
+ letter-spacing:1px;margin-bottom:5px}
+.live-ev{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap;
+ font-size:13px;color:#c9d6e6;line-height:1.7;font-variant-numeric:tabular-nums}
+.live-ev .lt{color:var(--faint);font-family:var(--mono);font-size:12px}
+.live-ev b{color:#fff;font-family:var(--mono);font-weight:600}
+.live-ev .pnl-pos{color:#4ade9e}.live-ev .pnl-neg{color:#ff8b9a}
+.tag.lv-add{background:rgba(240,185,11,.14);color:#ffd34d;border:1px solid rgba(240,185,11,.5)}
+.tag.lv-reduce{background:rgba(88,140,255,.13);color:#8ab4ff;border:1px solid rgba(88,140,255,.5)}
+.tag.lv-close{background:rgba(255,255,255,.07);color:#c9d6e6;border:1px solid var(--line2)}
+.tag.lv-open{background:rgba(46,189,133,.13);color:#4ade9e;border:1px solid rgba(46,189,133,.45)}
+.tag.lv-closed{background:rgba(246,70,93,.13);color:#ff8b9a;border:1px solid rgba(246,70,93,.5)}
 .card .ops{margin-top:13px;display:flex;gap:8px;flex-wrap:wrap}
 .empty{color:var(--muted);padding:40px;text-align:center;
  border:1px dashed var(--line2);border-radius:14px;background:rgba(255,255,255,.02)}
@@ -508,12 +523,49 @@ function analysisHtml(s){
  return `<div class="analysis"><span class="tag ${vc}">${esc(a.side||'')} · ${esc(a.verdict||'')}</span>${meta}
  ${extra.length?'<span style="color:#8a94a6"> '+extra.join(' ｜ ')+'</span>':''}<br>${esc(a.reason||'')}
  ${a.risk?'<br>风险：'+esc(a.risk):''}${flags}</div>`;}
+function fmtNum(x){if(x==null||!isFinite(x))return null;
+ const a=Math.abs(x);
+ const s=a>=1000?x.toLocaleString('en-US',{maximumFractionDigits:2})
+  :String(Math.round(x*10000)/10000);
+ return s;}
+function liveBadge(s){
+ const evs=Array.isArray(s.live_events)?s.live_events:[];
+ if(!evs.length)return'';
+ const last=evs[evs.length-1];
+ if(last.event=='平仓'||last.event=='清仓')
+  return `<span class="tag lv-closed" title="实盘监控：该仓位已${last.event}">实盘已${last.event}</span>`;
+ return `<span class="tag lv-open" title="实盘监控：仓位仍在，最近动态 ${esc(last.event)}">实盘持仓中</span>`;}
+function liveHtml(s){
+ const evs=Array.isArray(s.live_events)?s.live_events:[];
+ if(!evs.length)return'';
+ const show=evs.slice(-5);
+ const rows=show.map(ev=>{
+  const cls=ev.event=='加仓'?'lv-add':ev.event=='减仓'?'lv-reduce':'lv-close';
+  const d=new Date(ev.event_time*1000);
+  const hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  let parts=[];
+  if(ev.price!=null)parts.push('@ <b>'+fmtNum(ev.price)+'</b>');
+  if(ev.qty!=null)parts.push(fmtNum(ev.qty)+' 个');
+  if(ev.pos_from!=null&&ev.pos_to!=null)
+   parts.push('仓位 '+fmtNum(ev.pos_from)+' → <b>'+fmtNum(ev.pos_to)+'</b>');
+  if(ev.avg_price!=null)parts.push('均价 '+fmtNum(ev.avg_price));
+  if(ev.mark_price!=null)parts.push('标记 '+fmtNum(ev.mark_price));
+  if(ev.pnl!=null){const closed=(ev.event=='平仓'||ev.event=='清仓');
+   parts.push('<span class="'+(ev.pnl>=0?'pnl-pos':'pnl-neg')+'">'
+   +(closed?(ev.pnl>=0?'盈亏 +':'盈亏 '):(ev.pnl>=0?'浮盈 +':'浮亏 '))
+   +fmtNum(ev.pnl)+'</span>');}
+  if(ev.leverage)parts.push(esc(ev.leverage));
+  return `<div class="live-ev"><span class="lt">${hm}</span>`
+   +`<span class="tag ${cls}">${esc(ev.event)}</span><span>${parts.join(' ｜ ')}</span></div>`;}).join('');
+ const more=evs.length>show.length
+  ?`<div class="live-ev"><span class="lt">共 ${evs.length} 条动态，只显示最近 ${show.length} 条</span></div>`:'';
+ return `<div class="live-events"><div class="lh">实盘动态</div>${more}${rows}</div>`;}
 function card(s){
  const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
  const dist=typeof s.dist_pct=='number'&&isFinite(s.dist_pct)?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
  const sel=SELECTED.has(s.id);
- return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}
+ return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}${liveBadge(s)}
  <span class="tag src">${s.source=='tg'?'TG':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time">${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
@@ -521,6 +573,7 @@ function card(s){
  <span>止盈 <b>${fmt(s.tp)}</b></span>
  <span class="price"><span data-source-for="${s.id}">${s.price!=null?esc(s.price_source||'币安'):''}</span>现价 <b data-price-for="${s.id}">${s.price!=null?s.price:'—'}</b></span>
  <span data-dist-for="${s.id}">${dist} ${esc(s.verify||'')}</span></div>
+ ${liveHtml(s)}
  ${analysisHtml(s)}
  <div class="ops">
  <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
@@ -619,6 +672,7 @@ function renderOverview(){
   ['监听收到消息',(dg.received??0)+' 条'+(dg.last_msg_chat?'（最近：'+esc(dg.last_msg_chat)+' '+ago(dg.last_msg_at)+'）':'')],
   ['补抓扫描消息',(dg.catchup_seen??0)+' 条'],
   ['通过预筛 / 新入库',(dg.prefilter_pass??0)+' / '+(dg.inserted??0)+' 条'],
+  ['实盘动态挂卡',(dg.live_attached??0)+' 条已挂原开仓卡 / '+(dg.live_orphan??0)+' 条暂无原卡待认领'],
   ['预筛拒绝',(dg.rejected??0)+' 条'],
   ['拒绝原因',esc(reasons)],
  ].map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');

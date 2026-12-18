@@ -3,7 +3,8 @@ import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import binance, chart, config, db, feed, indicators, kol, llm, logclean, notify, state, tg, tray
-from app.parser import candidate_reason, is_signal_candidate, parse
+from app.parser import (candidate_reason, is_signal_candidate, parse,
+                        parse_live_event)
 
 # 1) parser
 t = "BTC 做多 入场 45000-45500 止损 44000 止盈 47500 49000"
@@ -1503,7 +1504,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.21", state.VERSION
+assert state.VERSION == "4.22", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1886,4 +1887,82 @@ print("v4.20 kol flutter-discovery ok")
 assert "实盘" in config.DEFAULT_RECOGNIZE_PROMPT
 assert "加仓/减仓/平仓/清仓" in config.DEFAULT_RECOGNIZE_PROMPT
 print("v4.21 live-position event filter ok")
+# v4.22: 实盘动态挂原开仓卡（解析/匹配/孤儿认领/过期回板/前端钩子）
+_ev = parse_live_event(live_add)
+assert _ev["event"] == "加仓" and _ev["coin"] == "ANT" \
+    and _ev["direction"] == "short" and _ev["qty"] == 100 \
+    and _ev["price"] == 141.104017 and _ev["pos_from"] == 1277.77 \
+    and _ev["pos_to"] == 1377.77 and _ev["avg_price"] == 138.11943198 \
+    and _ev["mark_price"] == 141.83 and _ev["pnl"] == -5112.30930091 \
+    and _ev["leverage"] == "10x 全仓", _ev
+assert parse_live_event(live_open) is None      # 开仓本身不上动态
+assert parse_live_event("BTC 46000附近加仓做多 止损45500") is None
+_now22 = time.time()
+# 原开仓卡（3 天前，已过 12h 下板）+ 加仓动态挂上后回到板上
+assert db.insert({"id": "tg:live22:1", "source": "tg",
+                  "source_name": "发烧好了呢实盘", "coin": "ANT",
+                  "direction": "short", "entry": [137.886],
+                  "signal_time": _now22 - 3 * 86400})
+assert "tg:live22:1" not in [s["id"] for s in db.board()]
+_ins, _att = db.insert_live_event(
+    {"id": "tg:live22:2", "source_name": "发烧好了呢实盘",
+     "raw_text": live_add, "event_time": _now22, **_ev})
+assert _ins and _att == "tg:live22:1", (_ins, _att)
+_board22 = {s["id"]: s for s in db.board()}
+assert "tg:live22:1" in _board22     # 有新动态，过期卡回板
+assert _board22["tg:live22:1"]["live_events"][0]["event"] == "加仓"
+# 重复消息去重，不重复挂
+_ins, _att = db.insert_live_event(
+    {"id": "tg:live22:2", "source_name": "发烧好了呢实盘",
+     "raw_text": live_add, "event_time": _now22, **_ev})
+assert not _ins and len(db.get("tg:live22:1")["live_events"]) == 1
+# 不同频道同币同向不误挂（先存孤儿）
+_ins, _att = db.insert_live_event(
+    {"id": "tg:live22:3", "source_name": "别的频道", "raw_text": live_add,
+     "event_time": _now22, **_ev})
+assert _ins and _att is None
+# 孤儿认领：加仓先到、开仓卡后入库（补抓乱序）
+_ins, _att = db.insert_live_event(
+    {"id": "tg:live22:4", "source_name": "熬鹰实盘", "raw_text": live_add,
+     "event_time": _now22, **_ev})
+assert _ins and _att is None
+_sig22 = {"id": "tg:live22:5", "source": "tg", "source_name": "熬鹰实盘",
+          "coin": "ANT", "direction": "short", "entry": [140.0],
+          "signal_time": _now22 - 3600}
+assert db.insert(_sig22)
+assert db.attach_orphan_events(_sig22) == 1
+assert db.get("tg:live22:5")["live_events"][0]["event"] == "加仓"
+# 手动移除的卡不复活：新动态挂不上已 dismiss 的卡
+db.dismiss("tg:live22:5")
+_ins, _att = db.insert_live_event(
+    {"id": "tg:live22:6", "source_name": "熬鹰实盘", "raw_text": live_add,
+     "event_time": _now22, **_ev})
+assert _ins and _att is None
+assert "tg:live22:5" not in [s["id"] for s in db.board()]
+# tg 管道：加仓消息走 _prepare 挂卡 + _finish 只刷新不算新信号
+async def _live22_checks():
+    from datetime import datetime, timezone
+    updates = []
+    async def _upd(sid):
+        updates.append(sid)
+    tg._on_update = _upd
+    try:
+        dt = datetime.fromtimestamp(_now22, tz=timezone.utc)
+        assert not await tg._ingest(888, "发烧好了呢实盘",
+                                    live_add.replace("加仓", "减仓"),
+                                    9001, dt)
+        assert updates == ["tg:live22:1"], updates
+        evs = db.get("tg:live22:1")["live_events"]
+        assert [e["event"] for e in evs] == ["加仓", "减仓"], evs
+    finally:
+        tg._on_update = None
+        tg._seen.pop("tg:888:9001", None)
+asyncio.run(_live22_checks())
+_html22 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "index.html"),
+    encoding="utf-8").read()
+for _hook22 in ("liveHtml", "liveBadge", "实盘动态", "实盘持仓中",
+                "实盘已", "live_attached"):
+    assert _hook22 in _html22, _hook22
+print("v4.22 live-event attach-to-card ok")
 print("ALL SELFTESTS PASSED")

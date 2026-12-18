@@ -1,7 +1,7 @@
 """Runtime status + SSE broadcast + monitor pause switch + TG diagnostics."""
 import asyncio, time
 
-VERSION = "4.21"
+VERSION = "4.22"
 
 status = {
     "version": VERSION,
@@ -33,6 +33,8 @@ status = {
         "catchup_seen": 0,        # msgs scanned by manual catch-up
         "prefilter_pass": 0,      # passed signal prefilter
         "inserted": 0,            # newly inserted signals
+        "live_attached": 0,       # 实盘动态已挂原开仓卡
+        "live_orphan": 0,         # 实盘动态暂无原卡（待认领）
         "rejected": 0,            # rejected by prefilter
         "reject_reasons": {},     # reason -> count
         "last_msg_at": None,      # last watched-chat message time

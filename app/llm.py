@@ -56,6 +56,11 @@ def _signal_text(sig):
              f"止盈：{sig.get('tp') or '未提供'}",
              f"{sig.get('price_source') or '币安'}现价：{sig.get('price') if sig.get('price') is not None else '无核验'}",
              f"距最近入场：{sig['dist_pct']:.2f}%" if sig.get("dist_pct") is not None else "距入场：未知"]
+    for ev in sig.get("live_events") or []:
+        lines.append(
+            f"实盘动态：{ev.get('event')} 成交价{ev.get('price')} "
+            f"仓位{ev.get('pos_from')}→{ev.get('pos_to')} "
+            f"均价{ev.get('avg_price')} 盈亏{ev.get('pnl')}")
     if sig.get("raw_text"):
         lines.append("原文：" + sig["raw_text"][:800])
     return "\n".join(lines)

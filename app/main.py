@@ -67,6 +67,12 @@ async def on_new(sid):
         db.update(sid, analysis_status="unconfigured")
 
 
+async def on_live_update(sid):
+    """实盘动态（加仓/减仓/平仓）挂到原开仓卡：只刷新看板，
+    不弹窗、不重新分析。"""
+    state.broadcast("update", {"id": sid})
+
+
 async def refresh_prices():
     """Refresh prices (币安>欧易>Bitget) + 入场状态判定.
     Returns number of signals whose entry state advanced.
@@ -224,7 +230,7 @@ async def log_clean_loop():
 
 @asynccontextmanager
 async def lifespan(app):
-    tasks = [asyncio.create_task(tg.run(on_new)),
+    tasks = [asyncio.create_task(tg.run(on_new, on_live_update)),
              asyncio.create_task(kol.run(on_new)),
              asyncio.create_task(price_loop()),
              asyncio.create_task(binance_fast_loop()),

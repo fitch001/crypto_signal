@@ -6,7 +6,8 @@ import asyncio, logging, os, time
 from urllib.parse import urlparse
 from . import config, db, llm, state
 from .config import DATA
-from .parser import candidate_reason, live_position_event, parse
+from .parser import (candidate_reason, live_position_event, parse,
+                     parse_live_event)
 
 log = logging.getLogger("signal-app.tg")
 
@@ -19,6 +20,7 @@ SESSION = os.path.join(DATA, "tg_session")
 _client = None
 _pending = {}   # login flow state
 _on_new = None
+_on_update = None   # 实盘动态挂卡后通知看板刷新（不弹窗）
 _chats = {}     # raw chat id -> display name (Crypto folder)
 _entities = {}  # raw chat id -> Telethon entity (folder + clubs)
 _kinds = {}     # raw chat id -> "group" 交流群 / "channel" 发单频道
@@ -173,6 +175,28 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False):
     cfg = config.load()
     state.status["recognizer"] = llm.recognizer_status(cfg)
     kind = _kind_of(raw)
+    # 实盘仓位变动（加仓/减仓/平仓/清仓）：不上新卡，挂到原开仓卡
+    # 显示；找不到原卡先存孤儿，开仓卡后到时认领。不送大模型。
+    live_ev = parse_live_event(text)
+    if live_ev:
+        sig_id = f"tg:{raw}:{msg_id}"
+        if not _claim(sig_id):
+            return None
+        ts = msg_date.timestamp() if msg_date else time.time()
+        inserted, attached_id = db.insert_live_event(
+            {"id": sig_id, "source_name": name, "raw_text": text,
+             "event_time": ts, **live_ev})
+        if not inserted:
+            return None
+        if attached_id:
+            state.diag_inc("live_attached")
+            log.info("TG 实盘动态挂卡 [%s] %s %s -> %s", name,
+                     live_ev["event"], live_ev["coin"], attached_id)
+            return {"_live_update": attached_id, "id": sig_id}, cfg
+        state.diag_inc("live_orphan")
+        log.info("TG 实盘动态暂无原卡 [%s] %s %s（存孤儿待认领）",
+                 name, live_ev["event"], live_ev["coin"])
+        return None
     semantic = llm.semantic_active(cfg)
     ok, reason = candidate_reason(text, kind, pinned=pinned,
                                   semantic=semantic)
@@ -204,6 +228,11 @@ async def _finish(sig, cfg):
     """异步段：语义识别（限流/超时）-> 入库 -> 通知。返回是否新入库。
     模型抽取字段优先，正则解析补模型没抽到的字段。识别判无效/解析
     失败/超时一律不上板；超时与接口错误释放占位，手动刷新可重试。"""
+    if sig.get("_live_update"):
+        # 实盘动态已挂原卡：只刷新看板，不弹窗、不重新分析
+        if _on_update:
+            await _on_update(sig["_live_update"])
+        return False
     if llm.semantic_active(cfg):
         try:
             async with _recognize_sem:
@@ -234,6 +263,10 @@ async def _finish(sig, cfg):
                     sig[field] = det[field]
     sig.pop("_kind", None)
     if db.insert(sig):
+        claimed = db.attach_orphan_events(sig)
+        if claimed:
+            state.diag_inc("live_attached", claimed)
+            log.info("TG 开仓卡认领孤儿动态 %s 条 -> %s", claimed, sig["id"])
         state.diag_inc("inserted")
         state.mark_signal("tg")
         if _on_new:
@@ -477,9 +510,10 @@ async def _handle_event(event):
         state.set_status("tg", "处理出错", str(e)[:200])
 
 
-async def run(on_new):
-    global _client, _on_new, _handler_registered
+async def run(on_new, on_update=None):
+    global _client, _on_new, _on_update, _handler_registered
     _on_new = on_new
+    _on_update = on_update
     from telethon import events
     while True:
         cfg = config.load()

@@ -22,6 +22,13 @@ CREATE TABLE IF NOT EXISTS chats(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   signal_id TEXT, role TEXT, content TEXT, created_at REAL
 );
+CREATE TABLE IF NOT EXISTS live_events(
+  id TEXT PRIMARY KEY,
+  signal_id TEXT, source_name TEXT, coin TEXT, direction TEXT,
+  event TEXT, qty REAL, price REAL, pos_from REAL, pos_to REAL,
+  avg_price REAL, mark_price REAL, pnl REAL, leverage TEXT,
+  raw_text TEXT, event_time REAL, created_at REAL
+);
 """
 
 
@@ -58,6 +65,90 @@ def insert(sig: dict) -> bool:
              time.time(), sig.get("analysis_status", "pending")))
         c.commit()
         return cur.rowcount > 0
+
+
+def insert_live_event(ev: dict):
+    """实盘仓位变动（加仓/减仓/平仓/清仓）入库并挂原开仓卡。
+
+    匹配：同来源频道 + 同币种 + 同方向、未被手动移除、开仓在事件
+    前 7 天内（实盘仓位常拿数天），取最新一张。找不到先存孤儿
+    事件（signal_id 空），开仓卡后到（补抓乱序）时再认领。
+    返回 (是否新入库, 挂到的 signal_id 或 None)；重复消息靠主键
+    去重，不重复挂。"""
+    with _lock:
+        c = conn()
+        existing = c.execute(
+            "SELECT signal_id FROM live_events WHERE id=?",
+            (ev["id"],)).fetchone()
+        if existing:
+            return False, existing[0]
+        et = ev.get("event_time") or time.time()
+        row = c.execute(
+            """SELECT id FROM signals
+               WHERE source='tg' AND source_name=? AND coin=?
+                 AND direction=? AND dismissed=0
+                 AND signal_time<=? AND signal_time>=?
+               ORDER BY signal_time DESC LIMIT 1""",
+            (ev.get("source_name"), ev.get("coin"), ev.get("direction"),
+             et + 300, et - 7 * 86400)).fetchone()
+        signal_id = row[0] if row else None
+        c.execute(
+            """INSERT OR IGNORE INTO live_events
+               (id,signal_id,source_name,coin,direction,event,qty,price,
+                pos_from,pos_to,avg_price,mark_price,pnl,leverage,
+                raw_text,event_time,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (ev["id"], signal_id, ev.get("source_name"), ev.get("coin"),
+             ev.get("direction"), ev.get("event"), ev.get("qty"),
+             ev.get("price"), ev.get("pos_from"), ev.get("pos_to"),
+             ev.get("avg_price"), ev.get("mark_price"), ev.get("pnl"),
+             ev.get("leverage"), ev.get("raw_text") or "", et,
+             time.time()))
+        c.execute("DELETE FROM live_events WHERE event_time<?",
+                  (time.time() - 30 * 86400,))
+        c.commit()
+        return True, signal_id
+
+
+def attach_orphan_events(sig: dict) -> int:
+    """开仓卡入库后认领先到的孤儿动态（补抓新→旧乱序时加仓消息
+    先于开仓消息处理）。只认领开仓时刻之后（容 2 分钟时钟差）的
+    同来源/同币/同向事件，旧仓位的动态不挂到新开仓上。"""
+    if sig.get("source") != "tg":
+        return 0
+    with _lock:
+        c = conn()
+        cur = c.execute(
+            """UPDATE live_events SET signal_id=?
+               WHERE signal_id IS NULL AND source_name=? AND coin=?
+                 AND direction=? AND event_time>=?""",
+            (sig["id"], sig.get("source_name"), sig.get("coin"),
+             sig.get("direction"),
+             (sig.get("signal_time") or time.time()) - 120))
+        c.commit()
+        return cur.rowcount
+
+
+def _attach_events(c, sigs):
+    """给信号 dict 列表挂 live_events（按事件时间升序）。"""
+    if not sigs:
+        return sigs
+    ids = [s["id"] for s in sigs]
+    ph = ",".join("?" * len(ids))
+    rows = c.execute(
+        f"""SELECT signal_id,event,qty,price,pos_from,pos_to,avg_price,
+                   mark_price,pnl,leverage,event_time
+            FROM live_events WHERE signal_id IN ({ph})
+            ORDER BY event_time ASC""", ids).fetchall()
+    by_id = {s["id"]: [] for s in sigs}
+    for r in rows:
+        d = dict(r)
+        sid = d.pop("signal_id")
+        if sid in by_id:
+            by_id[sid].append(d)
+    for s in sigs:
+        s["live_events"] = by_id.get(s["id"], [])
+    return sigs
 
 
 def supersede_kol(source_name, coin, direction, keep_id):
@@ -174,10 +265,18 @@ def clear_board(now=None):
 def board(now=None):
     now = now or time.time()
     with _lock:
-        rows = conn().execute(
-            """SELECT * FROM signals WHERE dismissed=0 AND signal_time>?
-               ORDER BY signal_time DESC""", (now - 12 * 3600,)).fetchall()
-    return [_row(r) for r in rows]
+        c = conn()
+        # 12 小时内信号照常上板；更早的开仓卡若最近 12 小时有实盘
+        # 动态（加仓/减仓/平仓）也回到板上，原始开仓时间不变
+        rows = c.execute(
+            """SELECT * FROM signals WHERE dismissed=0 AND (
+                 signal_time>?
+                 OR EXISTS (SELECT 1 FROM live_events
+                            WHERE live_events.signal_id=signals.id
+                              AND live_events.event_time>?))
+               ORDER BY signal_time DESC""",
+            (now - 12 * 3600, now - 12 * 3600)).fetchall()
+        return _attach_events(c, [_row(r) for r in rows])
 
 
 def active_for_pricing(now=None):
@@ -186,8 +285,11 @@ def active_for_pricing(now=None):
 
 def get(sid):
     with _lock:
-        r = conn().execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone()
-    return _row(r) if r else None
+        c = conn()
+        r = c.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone()
+        if not r:
+            return None
+        return _attach_events(c, [_row(r)])[0]
 
 
 def _row(r):
