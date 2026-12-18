@@ -1410,4 +1410,12 @@ assert "Math.min(0.6,Math.max(0.15" in _html10
 print("v4.12 chart splitter hooks ok")
 assert "--panel:" in _html10 and "backdrop-filter" in _html10
 assert "tabular-nums" in _html10 and "::-webkit-scrollbar" in _html10
+# v4.13: 大价格前移 + 图表自由缩放/平移 + 跟随逻辑
+for _hook13 in ("chartBackToLatest", "回到最新", "handleScale",
+                "axisPressedMouseMove", "pressedMouseMove", "pinch",
+                "kineticScroll", "_follow", "dblclick"):
+    assert _hook13 in _html10, _hook13
+assert _html10.index('id="chart-last-wrap"') < _html10.index('id="chart-manual"')
+assert "margin-left:auto;text-align:right" not in _html10
+print("v4.13 chart price-front + free zoom/pan hooks ok")
 print("ALL SELFTESTS PASSED")

@@ -181,7 +181,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#d1d4dc;
  font-size:13.5px;line-height:1.8;text-align:center;padding:30px;background:rgba(10,15,22,.93);z-index:6}
 #chart-hint.on{display:flex}
-#chart-last-wrap{margin-left:auto;text-align:right}
+#chart-last-wrap{text-align:left;padding:2px 14px 2px 4px;border-right:1px solid var(--line);margin-right:2px;white-space:nowrap}
 #chart-last{font-size:21px;font-weight:700;color:var(--green);line-height:1.15;
  font-family:var(--mono);font-variant-numeric:tabular-nums}
 #chart-last-src{font-size:12px;color:var(--faint)}
@@ -318,6 +318,7 @@ textarea{min-height:150px;line-height:1.6}
     <section class="view" id="view-chart">
       <div class="toolbar">
         <select id="chart-coin" onchange="chartFromSelect()"></select>
+        <div id="chart-last-wrap"><div id="chart-last">—</div><div id="chart-last-src">现价 · 行情流逐秒实时</div></div>
         <input id="chart-manual" placeholder="手动输入币种，如 BTC / XAU" onkeydown="if(event.key=='Enter')chartFromManual()">
         <button class="btn ghost small" onclick="chartFromManual()">看图</button>
         <select id="chart-source" onchange="CHART.source=this.value;CHART.signal=null;loadChart()">
@@ -330,7 +331,7 @@ textarea{min-height:150px;line-height:1.6}
         <label class="chart-study"><input type="checkbox" id="study-vol" checked onchange="toggleStudy()"> 成交量</label>
         <label class="chart-study"><input type="checkbox" id="study-macd" checked onchange="toggleStudy()"> MACD</label>
         <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
-        <div id="chart-last-wrap"><div id="chart-last">—</div><div id="chart-last-src">现价 · 行情流逐秒实时</div></div>
+        <button class="btn ghost small" id="chart-latest-btn" onclick="chartBackToLatest()" title="回到最新 K 线并恢复价格自适应">回到最新</button>
       </div>
       <div id="chart-wrap">
         <div id="chart-box"></div>
@@ -339,7 +340,7 @@ textarea{min-height:150px;line-height:1.6}
         <div id="macd-wrap"><div id="macd-box"></div><div id="macd-legend"></div></div>
         <div id="chart-hint"></div>
       </div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：滚轮缩放、按住拖拽平移、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -735,7 +736,7 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
 /* ===== 自建实时图表（lightweight-charts 本地库 + 交易所 K 线直连） ===== */
 let CHART={coin:'BTC',source:'币安',interval:'15m',inited:false,chart:null,
  series:{},candles:[],signal:null,lines:[],loading:false,lastLoad:0,symbol:'',
- macdChart:null,macdSeries:{},_syncing:false};
+ macdChart:null,macdSeries:{},_syncing:false,_follow:true};
 const INTERVALS=[['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1d','1d']];
 const INTERVAL_SECS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
 /* 指标开关：布林带(20/2)+EMA65+EMA144+成交量+MACD副图，默认全开，记 localStorage */
@@ -887,6 +888,9 @@ function ensureChart(){
   grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
   rightPriceScale:{borderColor:'#223041'},
   timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
+  handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true},
+  handleScale:{axisPressedMouseMove:{time:true,price:true},mouseWheel:true,pinch:true},
+  kineticScroll:{touch:true,mouse:true},
   crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
  const cs=chart.addCandlestickSeries({upColor:'#2ebd85',downColor:'#f6465d',
   wickUpColor:'#2ebd85',wickDownColor:'#f6465d',borderVisible:false});
@@ -906,12 +910,17 @@ function ensureChart(){
   if(r.width>0&&r.height>0)chart.resize(r.width,r.height);}).observe(box);
  /* 主图 -> 副图: 时间轴范围 + 十字线同步 */
  chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
-  if(CHART._syncing||!range||!CHART.macdChart)return;
+  if(!range)return;
+  /* 用户手动平移: 视图右端贴近最新根才跟随, 拖到历史区不被 tick 拽回 */
+  if(!CHART._syncing&&CHART.candles.length)
+   CHART._follow=range.to>=CHART.candles.length-2;
+  if(CHART._syncing||!CHART.macdChart)return;
   CHART._syncing=true;
   try{CHART.macdChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   CHART._syncing=false;});
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,true));
  applyStudyVisibility();
+ box.addEventListener('dblclick',()=>chartBackToLatest());
  return true;}
 /* MACD 副图: lightweight-charts v4 无 panes, 用第二张图与主图同步
    时间轴缩放/滚动与十字线; 信号线只画主图, 不进副图。 */
@@ -924,6 +933,9 @@ function ensureMacdChart(){
   grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
   rightPriceScale:{borderColor:'#223041'},
   timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
+  handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true},
+  handleScale:{axisPressedMouseMove:{time:true,price:true},mouseWheel:true,pinch:true},
+  kineticScroll:{touch:true,mouse:true},
   crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
  const hist=chart.addHistogramSeries({priceLineVisible:false,
   lastValueVisible:false});
@@ -1043,6 +1055,13 @@ function drawSignalLines(){
  (s.entry||[]).forEach((p,i)=>add(p,'#4da3ff','入场'+(s.entry.length>1?(i+1):'')));
  add(s.sl,'#f6465d','止损');
  (s.tp||[]).slice(0,5).forEach((p,i)=>add(p,'#2ebd85','止盈'+(s.tp.length>1?(i+1):'')));}
+function chartBackToLatest(){
+ if(!CHART.chart||!CHART.candles.length)return;
+ CHART._follow=true;
+ try{CHART.series.cs.priceScale().applyOptions({autoScale:true});}catch(e){}
+ CHART.chart.timeScale().setVisibleLogicalRange(
+  {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
+ syncMacdRange();}
 async function loadChart(silent){
  if(!ensureChart()||CHART.loading)return;
  CHART.loading=true;
@@ -1063,6 +1082,7 @@ async function loadChart(silent){
   CHART.candles=d.candles;CHART.symbol=d.symbol||'';
   $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
   setSeriesData();drawSignalLines();applyStudyVisibility();
+  if(!silent)CHART._follow=true;
   if(keepRange)CHART.chart.timeScale().setVisibleLogicalRange(keepRange);
   else CHART.chart.timeScale().setVisibleLogicalRange(
    {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
@@ -1080,16 +1100,27 @@ function onChartTick(source,ticks){
  if(source!=CHART.source||!ticks||ticks[CHART.coin]==null)return;
  const price=+ticks[CHART.coin];if(!isFinite(price)||price<=0)return;
  const secs=INTERVAL_SECS[CHART.interval]||900;
+ const viewRange=CHART.chart.timeScale().getVisibleLogicalRange();
+ let shifted=false,newCandle=false;
  const bucket=Math.floor(Date.now()/1000/secs)*secs;
  let last=CHART.candles[CHART.candles.length-1];
  if(bucket>last.time){
   last={time:bucket,open:last.close,high:price,low:price,close:price,volume:0};
-  CHART.candles.push(last);
-  if(CHART.candles.length>800)CHART.candles.shift();
+  CHART.candles.push(last);newCandle=true;
+  if(CHART.candles.length>800){CHART.candles.shift();shifted=true;}
  }else{
   last.close=price;last.high=Math.max(last.high,price);
   last.low=Math.min(last.low,price);}
- setSeriesData();}
+ setSeriesData();
+ /* 跟随最新: 新根开出时视图右移一根; 已平移到历史区则原地不动 */
+ if(viewRange){
+  if(CHART._follow&&newCandle)
+   CHART.chart.timeScale().setVisibleLogicalRange(
+    {from:viewRange.from+(shifted?0:1),to:viewRange.to+(shifted?0:1)});
+  else if(!CHART._follow)
+   CHART.chart.timeScale().setVisibleLogicalRange(
+    {from:viewRange.from-(shifted?1:0),to:viewRange.to-(shifted?1:0)});
+  syncMacdRange();}}
 function initChart(){renderChartOptions();renderIntervals();renderStudies();
  if(!CHART.inited){CHART.inited=true;loadChart();}
  else if(Date.now()-CHART.lastLoad>60000)loadChart(true);}
