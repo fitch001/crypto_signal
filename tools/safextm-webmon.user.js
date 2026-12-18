@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.1.0
+// @version      1.2.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -96,7 +96,7 @@
       msgs.push({ key: mid ? 'mid' + mid : hash(chat + '|' + time + '|' + text),
                   sender: lastSender, text, time });
     }
-    console.log('[webmon] 提取诊断', chat, '消息项', items.length, '气泡', bubbles, '正文', contents);
+    if (!contents) console.log('[webmon] 提取诊断', chat, '消息项', items.length, '气泡', bubbles, '正文', contents);
     const uniq = [], ks = new Set();
     for (const m of msgs) if (!ks.has(m.key)) { ks.add(m.key); uniq.push(m); }
     return uniq;
@@ -105,7 +105,7 @@
   async function harvest(chat, sendLast) {
    try {
     const msgs = extractMessages(chat);
-    console.log('[webmon] 提取', chat, msgs.length, '条');
+    if (!baselined.has(chat)) console.log('[webmon] 提取', chat, msgs.length, '条');
     if (!msgs.length) return;
     if (!baselined.has(chat)) {
       // 首次打开：已有消息只记基线不发送；若因未读触发，补发最后 sendLast 条
@@ -159,8 +159,12 @@
 
   function scan() {
     const items = chatItems();
-    console.log('[webmon] 扫描', items.map(c => c.title + ' 未读' + c.unread).join(' / ') || '未找到白名单群',
-                '| 当前打开', openChatTitle() || '(无)', '| hash', location.hash);
+    const scanKey = items.map(c => c.title + c.unread).join('/') + '|' + openChatTitle();
+    if (scanKey !== scan._last) {
+      scan._last = scanKey;
+      console.log('[webmon] 扫描', items.map(c => c.title + ' 未读' + c.unread).join(' / ') || '未找到白名单群',
+                  '| 当前打开', openChatTitle() || '(无)');
+    }
     for (const c of items) {
       const prev = chatState[c.title] || {};
       const changed = prev.text !== undefined && prev.text !== c.text;
