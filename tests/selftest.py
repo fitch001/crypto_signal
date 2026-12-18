@@ -1418,4 +1418,17 @@ for _hook13 in ("chartBackToLatest", "回到最新", "handleScale",
 assert _html10.index('id="chart-last-wrap"') < _html10.index('id="chart-manual"')
 assert "margin-left:auto;text-align:right" not in _html10
 print("v4.13 chart price-front + free zoom/pan hooks ok")
+# v4.14: 自由双轴拖拽 (库升级 v5 + 自研拖拽 + tick 增量更新)
+for _hook14 in ("initFreeDrag", "setVisibleRange", "getVisibleRange",
+                "setAutoScale", "CandlestickSeries", "HistogramSeries",
+                "LineSeries", "addSeries", "grabbing", "updateLastPoint",
+                "pressedMouseMove:false"):
+    assert _hook14 in _html10, _hook14
+assert "addCandlestickSeries" not in _html10
+assert "addLineSeries" not in _html10
+_lib = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "lightweight-charts.js"),
+    encoding="utf-8", errors="ignore").read(400)
+assert "v5.0.8" in _lib, _lib[:200]
+print("v4.14 free two-axis drag hooks ok")
 print("ALL SELFTESTS PASSED")

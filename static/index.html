@@ -155,7 +155,9 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-wrap{background:#0c1219;border:1px solid var(--line2);border-radius:14px;
  overflow:hidden;position:relative;box-shadow:var(--shadow);
  height:calc(100vh - 238px);min-height:520px;display:flex;flex-direction:column}
-#chart-box{width:100%;flex:1 1 auto;min-height:0}
+#chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:grab}
+#chart-box canvas,#macd-box canvas{cursor:grab!important}
+#chart-box.dragging,#macd-box.dragging,#chart-box.dragging canvas,#macd-box.dragging canvas{cursor:grabbing!important}
 #chart-splitter{display:none;height:8px;flex:0 0 8px;cursor:row-resize;position:relative;z-index:7;
  background:#141f2f;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
  touch-action:none;transition:background .15s ease}
@@ -166,7 +168,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-wrap.macd-on #chart-splitter{display:block}
 #macd-wrap{display:none;position:relative;flex:0 0 auto;height:180px}
 #chart-wrap.macd-on #macd-wrap{display:block}
-#macd-box{width:100%;height:100%}
+#macd-box{width:100%;height:100%;cursor:grab}
 #macd-legend{position:absolute;top:6px;left:12px;z-index:5;font-size:12px;line-height:1.6;
  color:#a9bccd;background:rgba(10,15,22,.78);backdrop-filter:blur(6px);
  padding:3px 9px;border-radius:7px;pointer-events:none;
@@ -340,7 +342,7 @@ textarea{min-height:150px;line-height:1.6}
         <div id="macd-wrap"><div id="macd-box"></div><div id="macd-legend"></div></div>
         <div id="chart-hint"></div>
       </div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：滚轮缩放、按住拖拽平移、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮以光标为中心缩放、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -877,6 +879,57 @@ function renderIntervals(){
  $('chart-intervals').innerHTML=INTERVALS.map(([v,l])=>
   `<button class="btn ghost small interval-btn${CHART.interval==v?' on':''}" onclick="setInterval2('${v}')">${l}</button>`).join(' ');}
 function setInterval2(v){CHART.interval=v;renderIntervals();loadChart();}
+/* 自由拖拽 (v4.14): lightweight-charts 原生 pressedMouseMove 只左右
+   平移时间, 上下拖价格不动 (v4 价格轴无 setVisibleRange), 用户实测
+   "不能自由拖动 K 线图"。升级库 v5.0.8 (priceScale.setVisibleRange)
+   并自研双轴拖拽: 按住 K 线区任意位置, 左右移时间 (logical range),
+   上下移价格 (price visible range, 内容跟随鼠标); 价格轴/时间轴
+   区域不拦截, 保留原生拖轴缩放; 触摸走原生手势不拦截。 */
+function initFreeDrag(box,getChart,getSeries){
+ if(!box||box._freeDrag)return;box._freeDrag=true;
+ let drag=null;
+ box.addEventListener('pointerdown',ev=>{
+  if(ev.pointerType=='touch'||ev.button!=0)return;
+  const chart=getChart(),series=getSeries();
+  if(!chart||!series)return;
+  const rect=box.getBoundingClientRect();
+  let axisW=64;try{axisW=series.priceScale().width()||64;}catch(e){}
+  const x=ev.clientX-rect.left,y=ev.clientY-rect.top;
+  if(x>rect.width-axisW||y>rect.height-30)return; /* 轴区原生缩放 */
+  const range=chart.timeScale().getVisibleLogicalRange();
+  if(!range)return;
+  const ps=series.priceScale();
+  let pr=null;try{pr=ps.getVisibleRange&&ps.getVisibleRange();}catch(e){}
+  const paneH=Math.max(1,rect.height-30);
+  if(!pr||!(pr.to>pr.from)){
+   const top=series.coordinateToPrice(0),bot=series.coordinateToPrice(paneH);
+   if(top==null||bot==null)return;
+   pr={from:Math.min(top,bot),to:Math.max(top,bot)};}
+  drag={id:ev.pointerId,sx:ev.clientX,sy:ev.clientY,range,pr,
+   paneW:Math.max(1,rect.width-axisW),paneH};
+  box.classList.add('dragging');
+  try{box.setPointerCapture(ev.pointerId);}catch(e){}
+  ev.preventDefault();});
+ box.addEventListener('pointermove',ev=>{
+  if(!drag||ev.pointerId!=drag.id)return;
+  const chart=getChart(),series=getSeries();
+  if(!chart||!series)return;
+  const dx=ev.clientX-drag.sx,dy=ev.clientY-drag.sy;
+  const span=drag.range.to-drag.range.from;
+  const shift=-dx*span/drag.paneW;
+  try{chart.timeScale().setVisibleLogicalRange(
+   {from:drag.range.from+shift,to:drag.range.to+shift});}catch(e){}
+  const pspan=drag.pr.to-drag.pr.from;
+  const pshift=dy*pspan/drag.paneH; /* 下拖内容下移=价格区间上移 */
+  try{const ps=series.priceScale();
+   if(ps.setAutoScale)ps.setAutoScale(false);
+   ps.setVisibleRange({from:drag.pr.from+pshift,to:drag.pr.to+pshift});
+  }catch(e){}
+  ev.preventDefault();});
+ const end=ev=>{if(drag&&ev.pointerId==drag.id){
+  drag=null;box.classList.remove('dragging');}};
+ box.addEventListener('pointerup',end);
+ box.addEventListener('pointercancel',end);}
 function ensureChart(){
  if(CHART.chart)return true;
  if(typeof LightweightCharts=='undefined'){
@@ -888,23 +941,23 @@ function ensureChart(){
   grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
   rightPriceScale:{borderColor:'#223041'},
   timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
-  handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true},
+  handleScroll:{mouseWheel:true,pressedMouseMove:false,horzTouchDrag:true,vertTouchDrag:true},
   handleScale:{axisPressedMouseMove:{time:true,price:true},mouseWheel:true,pinch:true},
   kineticScroll:{touch:true,mouse:true},
   crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
- const cs=chart.addCandlestickSeries({upColor:'#2ebd85',downColor:'#f6465d',
+ const cs=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#2ebd85',downColor:'#f6465d',
   wickUpColor:'#2ebd85',wickDownColor:'#f6465d',borderVisible:false});
- const vol=chart.addHistogramSeries({priceScaleId:'vol',
+ const vol=chart.addSeries(LightweightCharts.HistogramSeries,{priceScaleId:'vol',
   priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
  vol.priceScale().applyOptions({scaleMargins:{top:0.84,bottom:0}});
  const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
   crosshairMarkerVisible:false};
- const bb=[chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.75)'}),
-  chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.45)',
+ const bb=[chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.75)'}),
+  chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.45)',
    lineStyle:LightweightCharts.LineStyle.Dashed}),
-  chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.75)'})];
- const ema65=chart.addLineSeries({...lineOpt,color:'#f0b90b',lineWidth:2});
- const ema144=chart.addLineSeries({...lineOpt,color:'#b07fe8',lineWidth:2});
+  chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.75)'})];
+ const ema65=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#f0b90b',lineWidth:2});
+ const ema144=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#b07fe8',lineWidth:2});
  CHART.chart=chart;CHART.series={cs,vol,bb,ema65,ema144};
  new ResizeObserver(()=>{const r=box.getBoundingClientRect();
   if(r.width>0&&r.height>0)chart.resize(r.width,r.height);}).observe(box);
@@ -921,6 +974,7 @@ function ensureChart(){
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,true));
  applyStudyVisibility();
  box.addEventListener('dblclick',()=>chartBackToLatest());
+ initFreeDrag(box,()=>CHART.chart,()=>CHART.series.cs);
  return true;}
 /* MACD 副图: lightweight-charts v4 无 panes, 用第二张图与主图同步
    时间轴缩放/滚动与十字线; 信号线只画主图, 不进副图。 */
@@ -933,16 +987,16 @@ function ensureMacdChart(){
   grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
   rightPriceScale:{borderColor:'#223041'},
   timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
-  handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true},
+  handleScroll:{mouseWheel:true,pressedMouseMove:false,horzTouchDrag:true,vertTouchDrag:true},
   handleScale:{axisPressedMouseMove:{time:true,price:true},mouseWheel:true,pinch:true},
   kineticScroll:{touch:true,mouse:true},
   crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
- const hist=chart.addHistogramSeries({priceLineVisible:false,
+ const hist=chart.addSeries(LightweightCharts.HistogramSeries,{priceLineVisible:false,
   lastValueVisible:false});
  const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
   crosshairMarkerVisible:false};
- const dif=chart.addLineSeries({...lineOpt,color:'#4da3ff'});
- const dea=chart.addLineSeries({...lineOpt,color:'#f0b90b'});
+ const dif=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#4da3ff'});
+ const dea=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#f0b90b'});
  dif.createPriceLine({price:0,color:'rgba(147,164,184,.5)',lineWidth:1,
   lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:''});
  CHART.macdChart=chart;CHART.macdSeries={hist,dif,dea};
@@ -954,6 +1008,7 @@ function ensureMacdChart(){
   try{CHART.chart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   CHART._syncing=false;});
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,false));
+ initFreeDrag(box,()=>CHART.macdChart,()=>CHART.macdSeries.dif);
  return true;}
 function syncCrosshair(param,fromMain){
  const target=fromMain?CHART.macdChart:CHART.chart;
@@ -1024,6 +1079,34 @@ function setSeriesData(){
   macd:macdCalc(closes)};
  if(studyState().macd!==false&&ensureMacdChart())setMacdData();
  renderLegend();}
+/* tick 增量更新 (v4.14): 以前每 tick 全量 setData 八条序列并重置
+   visible range, 与拖拽打架且卡顿; 改 series.update() 只更新当前根,
+   指标数组仍全量重算 (500 根很便宜) 但只推最后一个点。 */
+function updateLastPoint(){
+ const S=CHART.series,cd=CHART.candles;
+ if(!S.cs||!cd.length)return;
+ const last=cd[cd.length-1],i=cd.length-1;
+ const closes=cd.map(c=>c.close);
+ const B=bollingerCalc(closes);
+ const e65=emaValues(closes,65),e144=emaValues(closes,144);
+ const macd=macdCalc(closes);
+ CHART._ind={B,e65,e144,macd};
+ const pt=(sr,v)=>{if(!sr)return;
+  try{sr.update(v==null?{time:last.time}:{time:last.time,value:v});}catch(e){}};
+ try{S.cs.update(last);}catch(e){}
+ pt(S.vol,last.volume||0);
+ if(S.vol)try{S.vol.update({time:last.time,value:last.volume||0,
+  color:last.close>=last.open?'rgba(46,189,133,.45)':'rgba(246,70,93,.45)'});}catch(e){}
+ pt(S.bb[0],B.up[i]);pt(S.bb[1],B.mid[i]);pt(S.bb[2],B.lo[i]);
+ pt(S.ema65,e65[i]);pt(S.ema144,e144[i]);
+ const M=CHART.macdSeries;
+ if(CHART.macdChart&&M.dif){
+  if(M.hist)try{M.hist.update(macd.hist[i]==null?{time:last.time}:
+   {time:last.time,value:macd.hist[i],
+    color:macd.hist[i]>=0?'rgba(46,189,133,.65)':'rgba(246,70,93,.65)'});}catch(e){}
+  pt(M.dif,macd.dif[i]);pt(M.dea,macd.dea[i]);
+  renderMacdLegend();}
+ renderLegend();}
 function renderLegend(){
  const el=$('chart-legend');if(!el)return;
  const cd=CHART.candles,ind=CHART._ind,st=studyState();
@@ -1058,7 +1141,10 @@ function drawSignalLines(){
 function chartBackToLatest(){
  if(!CHART.chart||!CHART.candles.length)return;
  CHART._follow=true;
- try{CHART.series.cs.priceScale().applyOptions({autoScale:true});}catch(e){}
+ [CHART.series.cs,CHART.macdSeries.dif].forEach(sr=>{try{
+  const ps=sr.priceScale();
+  if(ps.setAutoScale)ps.setAutoScale(true);
+  ps.applyOptions({autoScale:true});}catch(e){}});
  CHART.chart.timeScale().setVisibleLogicalRange(
   {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
  syncMacdRange();}
@@ -1082,7 +1168,10 @@ async function loadChart(silent){
   CHART.candles=d.candles;CHART.symbol=d.symbol||'';
   $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
   setSeriesData();drawSignalLines();applyStudyVisibility();
-  if(!silent)CHART._follow=true;
+  if(!silent){CHART._follow=true;
+   [CHART.series.cs,CHART.macdSeries.dif].forEach(sr=>{try{
+    const ps=sr.priceScale();
+    if(ps.setAutoScale)ps.setAutoScale(true);}catch(e){}});}
   if(keepRange)CHART.chart.timeScale().setVisibleLogicalRange(keepRange);
   else CHART.chart.timeScale().setVisibleLogicalRange(
    {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
@@ -1111,15 +1200,16 @@ function onChartTick(source,ticks){
  }else{
   last.close=price;last.high=Math.max(last.high,price);
   last.low=Math.min(last.low,price);}
- setSeriesData();
- /* 跟随最新: 新根开出时视图右移一根; 已平移到历史区则原地不动 */
- if(viewRange){
-  if(CHART._follow&&newCandle)
+ if(shifted)setSeriesData();else updateLastPoint();
+ /* 只在新根开出时动视图: 跟随最新右移一根, 历史区原地补偿;
+    普通 tick 绝不重置 range, 否则与用户拖拽打架 (v4.14) */
+ if(viewRange&&newCandle){
+  if(CHART._follow)
    CHART.chart.timeScale().setVisibleLogicalRange(
     {from:viewRange.from+(shifted?0:1),to:viewRange.to+(shifted?0:1)});
-  else if(!CHART._follow)
+  else if(shifted)
    CHART.chart.timeScale().setVisibleLogicalRange(
-    {from:viewRange.from-(shifted?1:0),to:viewRange.to-(shifted?1:0)});
+    {from:viewRange.from-1,to:viewRange.to-1});
   syncMacdRange();}}
 function initChart(){renderChartOptions();renderIntervals();renderStudies();
  if(!CHART.inited){CHART.inited=true;loadChart();}
