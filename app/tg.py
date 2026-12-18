@@ -157,9 +157,10 @@ async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
     kind = _kind_of(raw)
     ok, reason = candidate_reason(text, kind, pinned=pinned)
     if not ok:
-        state.diag_reject(reason)
-        if kind == "group":
-            state.diag_inc("group_rejected")
+        if reason != "平仓播报过滤":  # 平仓播报静默过滤，不计数
+            state.diag_reject(reason)
+            if kind == "group":
+                state.diag_inc("group_rejected")
         if config.load().get("tg_debug_log"):
             log.info("TG 预筛拒绝 [%s] %s: %s", name, reason,
                      (text or "")[:160].replace("\n", " | "))

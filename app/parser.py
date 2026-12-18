@@ -34,6 +34,48 @@ OFFICIAL_RE = re.compile(
     r"体验单|體驗單|挂单|掛單|限价单|限價單|策略单|策略單|布局单|布局單|限价|限價")
 ENTRY_LABEL = re.compile(r"入场|入場|进场|進場|开仓|開倉")
 SLTP_LABEL = re.compile(r"止损|止損|停损|停損|止盈|獲利了結|获利了结|目标|目標")
+# 平仓播报负向过滤（频道/交流群/置顶同规则）：平仓/止盈播报/战绩复盘常带
+# 币种+方向+价格，骗过正向预筛。只认「已完成」式表述，裸标签不算——
+# 「止盈 47500」「獲利了結價：4.234」是开单点位标签，不能误杀。
+CLOSE_RE = re.compile(
+    r"平仓播报|平倉播報|已平仓|已平倉|平仓了|平倉了|平仓离场|平倉離場"
+    r"|全部平仓|全部平倉|平仓完成|平倉完成|已平(?![仓倉])"
+    r"|已止盈|止盈了|止盈离场|止盈離場|止盈完成|全部止盈|完美止盈|成功止盈"
+    r"|止盈出局|止盈落袋|目标达成|目標達成|已达目标|已達目標"
+    r"|已止损|已止損|止损了|止損了|止损离场|止損離場|止损出局|止損出局"
+    r"|已离场|已離場|离场了|離場了|已出局|出局了"
+    r"|落袋|恭喜跟上|恭喜跟單|恭喜跟单"
+    r"|战绩|戰績|复盘|複盤|昨日策略|上单回顾|上單回顧"
+    r"|已获利了结|已獲利了結|获利了结了|獲利了結了|获利离场|獲利離場"
+    r"|已减仓|已減倉|减仓了|減倉了|减仓一半|減倉一半"
+    r"|已清仓|已清倉|清仓了|清倉了|全部清仓|全部清倉"
+    r"|position closed|closed (?:the )?position|tp hit|take.?profit hit",
+    re.I)
+# 例外放行：先平后开复合消息。平仓播报之后出现官方单标记/入场标签+新点位，
+# 或全文有新单标记（新单/反手/接下来…）+入场点位，照常上板。
+NEW_ORDER_RE = re.compile(
+    r"新单|新單|新开|新開|再开|再開|反手|重新布局|接下来|接下來|下一单|下一單"
+    r"|新布局|新策略|新机会|新機會")
+ENTRY_WITH_NUM = re.compile(
+    r"(?:入场|入場|进场|進場|开仓|開倉)[^0-9]{0,12}[0-9]")
+
+
+def _is_close_broadcast(text):
+    """平仓播报且无新开单内容 -> True（不上板）。"""
+    m = CLOSE_RE.search(text)
+    if not m:
+        return False
+    after = text[m.end():]
+    if OFFICIAL_RE.search(after) or ENTRY_WITH_NUM.search(after):
+        return False
+    nm = NEW_ORDER_RE.search(text)
+    if nm:
+        seg = text[nm.end():]
+        if (ENTRY_WITH_NUM.search(text) or OFFICIAL_RE.search(seg)
+                or ((DIR_LONG.search(seg) or DIR_SHORT.search(seg))
+                    and NUM.search(seg))):
+            return False
+    return True
 
 
 def find_coin(text):
@@ -55,6 +97,8 @@ def candidate_reason(text: str, kind: str = "channel", pinned: bool = False):
     不因置顶放宽。Reason explains a rejection for diagnostics."""
     if not text or not text.strip():
         return False, "空文本"
+    if _is_close_broadcast(text):
+        return False, "平仓播报过滤"
     has_dir = bool(DIR_LONG.search(text) or DIR_SHORT.search(text))
     has_key = bool(KEYS.search(text))
     has_coin = find_coin(text) is not None

@@ -18,11 +18,32 @@ assert is_signal_candidate("体验单 ETH 做空 挂单 1500 止损 1550", "grou
 assert is_signal_candidate("策略单 BTC 做多 45000", "group")
 assert is_signal_candidate("布局单 ETH 限价单 1500 做空", "group")
 for chat in ("BTC 要涨了冲", "我刚多了一单 BTC 45000 赚麻了",
-             "ETH 1500 附近想空一下", "晒单 BTC 做多 45000 止盈了",
+             "ETH 1500 附近想空一下",
              "兄弟们 45000 做多冲冲冲"):
     assert not is_signal_candidate(chat, "group"), chat
     ok_g, reason_g = candidate_reason(chat, "group")
     assert "交流群闲聊过滤" in reason_g, reason_g
+# 平仓播报负向过滤：频道/交流群/置顶同规则，带币种方向价格也不上板
+for bc in ("BTC 多单已止盈离场，落袋 30%",
+           "ETH 平仓了，恭喜跟上的朋友，1500 空单完美止盈",
+           "昨日策略复盘：BTC 45000 多单成功止盈，战绩再创新高",
+           "BTC 已平仓 46200，獲利了結了，恭喜跟單",
+           "ETH 空单止损出局 1550，小亏离场",
+           "BTC 多单已减仓一半 46000，剩余仓位继续持有",
+           "體驗單 BTC 已止盈離場 47500 落袋為安"):
+    for kind in ("channel", "group"):
+        ok_b, reason_b = candidate_reason(bc, kind)
+        assert not ok_b and reason_b == "平仓播报过滤", (bc, kind, reason_b)
+    assert not is_signal_candidate(bc, "channel", pinned=True), bc
+# 先平后开复合消息例外放行（官方单标记 / 入场标签+新点位 / 新单标记）
+assert is_signal_candidate(
+    "BTC 多单已止盈离场落袋。体验单 ETH 做空 挂单 1500 止损 1550", "group")
+assert is_signal_candidate(
+    "ETH 已平仓。接下来 BTC 做多，入场 45000 止损 44000 止盈 47500", "channel")
+assert is_signal_candidate(
+    "上单完美止盈，新单来了：SOL 做多 180 止损 175", "channel")
+# 裸点位标签不是播报：止盈/獲利了結價标签照常通过（繁体样本见下）
+assert is_signal_candidate("BTC 做多 入场45000 止损44000 止盈47500", "channel")
 # 同一句口语单：频道放宽通过，交流群拒
 assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", "channel")
 assert not is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", "group")
