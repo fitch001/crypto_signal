@@ -138,6 +138,7 @@ textarea{min-height:150px;line-height:1.6}
         <div class="stat"><div class="t">AI 判可行 / 谨慎</div><div class="v" id="st-good">0</div><div class="d" id="st-good-d">—</div></div>
       </div>
       <div class="panel"><h3>数据源状态</h3><table class="kv" id="status-table"></table></div>
+      <div class="panel"><h3>TG 诊断（信号卡在哪一环看这里）</h3><table class="kv" id="tg-diag"></table></div>
       <div class="panel"><h3>最新信号</h3><div id="recent-list"></div></div>
     </section>
     <!-- 信号列表（全部/TG/观潮共用渲染） -->
@@ -163,6 +164,7 @@ textarea{min-height:150px;line-height:1.6}
       <div class="hint">api_id/api_hash 在 my.telegram.org 创建应用获取。填好先点「保存设置」，再发送验证码。</div>
       <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
       <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
+      <label>预筛拒绝日志</label><select id="tg_debug_log"><option value="false">关</option><option value="true">开（被拒候选写 app.log 排查漏信号）</option></select>
       <div class="sec">观潮 KOL</div>
       <label>邮箱</label><input id="kol_email">
       <label>密码</label><input id="kol_password" type="password">
@@ -300,6 +302,20 @@ function renderOverview(){
   <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
   <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('');
+ const dg=STATUS.tg_diag||{};
+ const reasons=Object.entries(dg.reject_reasons||{}).sort((a,b)=>b[1]-a[1])
+  .map(([k,v])=>k+' ×'+v).join('；')||'—';
+ $('tg-diag').innerHTML=[
+  ['Crypto 文件夹会话',(dg.folder_chats??0)+' 个'],
+  ['对话列表（补抓时查）',(dg.dialogs_total??0)+' 个（含归档 '+(dg.dialogs_archived??0)+' 个）'],
+  ['俱乐部群已解析',(dg.club_found||[]).join('、')||'—'],
+  ['俱乐部群未解析',(dg.club_missing||[]).join('、')||'无'],
+  ['监听收到消息',(dg.received??0)+' 条'+(dg.last_msg_chat?'（最近：'+esc(dg.last_msg_chat)+' '+ago(dg.last_msg_at)+'）':'')],
+  ['补抓扫描消息',(dg.catchup_seen??0)+' 条'],
+  ['通过预筛 / 新入库',(dg.prefilter_pass??0)+' / '+(dg.inserted??0)+' 条'],
+  ['预筛拒绝',(dg.rejected??0)+' 条'],
+  ['拒绝原因',esc(reasons)],
+ ].map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
  const recent=SIGNALS.slice(0,5);
  $('recent-list').innerHTML=recent.length?recent.map(card).join('')
   :'<div class="empty">暂无信号</div>';}
@@ -395,11 +411,13 @@ const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','k
 async function loadSettings(){const c=await(await fetch('/api/settings')).json();
  FIELDS.forEach(f=>$(f).value=c[f]??'');
  $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
- $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';}
+ $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
+ $('tg_debug_log').value=String(!!c.tg_debug_log);}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;
  o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
- o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;return o;}
+ o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
+ o.tg_debug_log=$('tg_debug_log').value=='true';return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
 async function tgSendCode(){await saveSettings();const r=await(await fetch('/api/tg/send_code',{method:'POST'})).json();

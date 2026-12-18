@@ -1,10 +1,26 @@
-"""Runtime status + SSE broadcast + monitor pause switch."""
+"""Runtime status + SSE broadcast + monitor pause switch + TG diagnostics."""
 import asyncio, time
 
 status = {
     "tg": {"state": "未登录", "detail": "", "last_signal": None},
     "kol": {"state": "未登录", "detail": "", "last_signal": None},
     "monitor": {"paused": False},
+    # TG pipeline diagnostics: where messages stop, at a glance.
+    "tg_diag": {
+        "folder_chats": 0,        # Crypto folder chats resolved
+        "dialogs_total": 0,       # dialogs seen last prime (main+archived)
+        "dialogs_archived": 0,    # of those, archived list
+        "club_found": [],         # club chat names resolved
+        "club_missing": [],       # club chat names not resolved
+        "received": 0,            # realtime msgs from watched chats
+        "catchup_seen": 0,        # msgs scanned by manual catch-up
+        "prefilter_pass": 0,      # passed signal prefilter
+        "inserted": 0,            # newly inserted signals
+        "rejected": 0,            # rejected by prefilter
+        "reject_reasons": {},     # reason -> count
+        "last_msg_at": None,      # last watched-chat message time
+        "last_msg_chat": "",      # ... and which chat
+    },
 }
 _subscribers = set()
 
@@ -16,6 +32,21 @@ def set_status(src, state, detail=""):
 
 def mark_signal(src):
     status[src]["last_signal"] = time.time()
+
+
+def diag(**fields):
+    status["tg_diag"].update(fields)
+
+
+def diag_inc(field, n=1):
+    status["tg_diag"][field] = status["tg_diag"].get(field, 0) + n
+
+
+def diag_reject(reason):
+    d = status["tg_diag"]
+    d["rejected"] = d.get("rejected", 0) + 1
+    reasons = d.setdefault("reject_reasons", {})
+    reasons[reason] = reasons.get(reason, 0) + 1
 
 
 def is_paused():

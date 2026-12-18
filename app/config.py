@@ -33,6 +33,7 @@ DEFAULTS = {
     "llm_prompt": DEFAULT_PROMPT,
     "notify_enabled": True,     # Windows toast on new signal
     "notify_mode": "all",       # all = every new signal; feasible = only 可行/谨慎可行 after AI analysis
+    "tg_debug_log": False,      # log prefilter-rejected TG candidates to app.log
 }
 
 _lock = threading.Lock()

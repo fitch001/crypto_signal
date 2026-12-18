@@ -14,6 +14,22 @@ assert p == {"coin": "BTC", "direction": "long", "entry": [45000, 45500],
 assert not is_signal_candidate("今天行情不错", False)
 assert not is_signal_candidate(t, True)  # club needs 体验单/挂单/限价
 assert is_signal_candidate("体验单 ETH 做空 挂单 1500 止损 1550", True)
+# traditional-Chinese + informal real-world formats (from old board samples)
+trad = "🎄 幣種：#UNI/USDT 買入：多頭限價單 槓桿：17倍 進場價：3.977美元 獲利了結價：4.234$ 停損價：3.695$"
+assert is_signal_candidate(trad, False), trad
+pt = parse(trad)
+assert pt["coin"] == "UNI" and pt["direction"] == "long" and pt["entry"] == [3.977] \
+    and pt["sl"] == 3.695 and pt["tp"] == [4.234], pt
+assert is_signal_candidate("41-42去多CRCL圆环互联", False)
+assert parse("41-42去多CRCL圆环互联")["coin"] == "CRCL"
+assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", False)
+assert parse("hype想空 66.66试试 轻仓带止损 止损就给67.3")["coin"] == "HYPE"
+assert is_signal_candidate("NEAR 2.3570-2.42附近空 止损；2.45附近 止盈；2.26-2.15附近", False)
+assert is_signal_candidate("GENIUS/USDT 進場;市价轻仓-0.2587附近多", False)
+assert not is_signal_candidate("兄弟们今天大盘震荡 45000 46000 来回", False)
+from app.parser import candidate_reason
+ok_r, reason = candidate_reason("闲聊", False)
+assert not ok_r and reason
 print("parser ok")
 
 # 2) binance mapping + evaluate
@@ -182,15 +198,25 @@ class FakeClient:
         return True
     async def get_entity(self, peer):
         raise ValueError("Could not find the input entity for PeerChannel")
-    async def iter_dialogs(self):
+    async def iter_dialogs(self, limit=None, archived=False):
+        # Simulate: the two 汇盈 clubs are ARCHIVED (absent from main list),
+        # 极客俱乐部 is in the main list.
         for cid in sorted(self.dialog_club_ids):
-            yield FakeDialog(FakeEnt(cid, tg.CLUB_NAMES[cid]))
-        yield FakeDialog(FakeEnt(888, "无关会话"))
-    def iter_messages(self, ent, limit=20):
+            is_archived = cid in (2158856702, 3938375331)
+            if is_archived == bool(archived):
+                yield FakeDialog(FakeEnt(cid, tg.CLUB_NAMES[cid]))
+        if not archived:
+            yield FakeDialog(FakeEnt(888, "无关会话"))
+    def iter_messages(self, ent, limit=20, filter=None):
         if ent.id in self.fail_ids:
             raise RuntimeError("history pull exploded")
-        msgs = [FakeMsg(self.msg_id, "ETH 做空 挂单 1500 止损 1550 止盈 1400", time.time()),
-                FakeMsg(self.msg_id - 1, "闲聊无信号", time.time())]
+        if filter is not None:  # pinned message (club experience order)
+            msgs = [FakeMsg(self.msg_id + 500,
+                            "体验单 BTC 做多 限价 45000 止损 44000 止盈 47000",
+                            time.time() - 3 * 86400)]
+        else:
+            msgs = [FakeMsg(self.msg_id, "ETH 做空 挂单 1500 止损 1550 止盈 1400", time.time()),
+                    FakeMsg(self.msg_id - 1, "闲聊无信号", time.time())]
         async def gen():
             for m in msgs[:limit]:
                 yield m
@@ -214,8 +240,13 @@ async def catchup_checks():
         new, err = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    # 1 folder chat + 3 club chats, same msg id per chat -> 4 new, dedupe on rerun
-    assert new == 4 and err == "", (new, err)
+    # 1 folder + 3 clubs x (history + pinned) = 7 new; archived clubs found
+    assert new == 7 and err == "", (new, err)
+    dg = state.status["tg_diag"]
+    assert dg["dialogs_archived"] == 2 and len(dg["club_found"]) == 3, dg
+    assert dg["inserted"] >= 7 and dg["prefilter_pass"] >= 7, dg
+    board_ids = [x["id"] for x in db.board()]
+    assert any(i.startswith("tg:3938375331:") for i in board_ids), board_ids
     tg._folder_chats = lambda client: _empty()
     try:
         new2, _ = await tg.catch_up()
@@ -231,9 +262,9 @@ async def catchup_checks():
         new3, err3 = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    assert new3 == 3, (new3, err3)          # folder + 2 present clubs
-    assert "未在对话列表中找到" in err3 and "3938375331" in err3 \
-        and "可能未加入" in err3, err3
+    assert new3 == 5, (new3, err3)          # folder + 2 clubs x2
+    assert "仍未找到俱乐部群" in err3 and "3938375331" in err3 \
+        and "已查对话列表" in err3 and "含归档" in err3, err3
     assert "补抓失败" not in err3, err3
     # history pull failure -> failure detail carries chat name + reason
     tg._entities.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群")
@@ -243,17 +274,52 @@ async def catchup_checks():
         new4, err4 = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    assert new4 == 3, (new4, err4)
+    assert new4 == 5, (new4, err4)          # folder + 2 ok clubs x2
     assert "1 个会话补抓失败" in err4 and "汇盈俱乐部行情学习群" in err4 \
         and "2158856702" in err4 and "history pull exploded" in err4, err4
     tg._client = None
 asyncio.run(catchup_checks())
 print("tg catch-up ok")
 
+# 9b) realtime handler: chat_id forms (channel -100.., basic group -id,
+# folder channel, club) all ingest; unwatched chat ignored
+class FakeEvent:
+    def __init__(self, chat_id, mid, text):
+        self.chat_id = chat_id
+        self.message = FakeMsg(mid, text, time.time())
+    async def get_chat(self):
+        return FakeEnt(abs(self.chat_id), "事件群")
+
+async def handler_checks():
+    tg._chats.clear(); tg._chats[1555001234] = "文件夹频道"
+    tg._chats[777] = "文件夹基本群"
+    before = state.status["tg_diag"]["received"]
+    cases = [
+        (-1001555001234, 9001),          # channel/supergroup marked id
+        (-777, 9002),                # basic group
+        (-1001376870783, 9003),      # club supergroup
+        (1555001234, 9004),              # bare id form
+    ]
+    for cid, mid in cases:
+        text = ("体验单 BTC 做多 限价 45000 止损 44000" if mid == 9003
+                else "BTC 做多 入场 45000 止损 44000 止盈 47000")
+        await tg._handle_event(FakeEvent(cid, mid, text))
+    await tg._handle_event(FakeEvent(-100424242, 9005,
+                                     "BTC 做多 入场 45000 止损 44000"))
+    ids = [x["id"] for x in db.board()]
+    for want in ("tg:1555001234:9001", "tg:777:9002", "tg:1376870783:9003",
+                 "tg:1555001234:9004"):
+        assert want in ids, (want, ids)
+    assert "tg:424242:9005" not in ids
+    assert state.status["tg_diag"]["received"] == before + 4
+asyncio.run(handler_checks())
+print("tg handler forms ok")
+
 # 10) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
 assert "copybtn" in html and "copyCoin" in html and "navigator.clipboard" in html
 assert "notify_enabled" in html and "new_tg" in html
+assert "tg-diag" in html and "tg_debug_log" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

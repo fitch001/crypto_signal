@@ -1,24 +1,83 @@
-"""TG message prefilter + signal parsing (adapted from tg_listener.py logic)."""
+"""TG message prefilter + signal parsing.
+
+Real TG signal posts are far less formal than the original regex assumed:
+traditional-Chinese channels write 買入/進場價/停損價/獲利了結, club chats
+write informal shorthand like "41-42去多CRCL" / "NEAR 2.42附近空 止损2.45".
+The prefilter therefore accepts simplified + traditional + informal
+direction wording, and passes a message when any two of
+(direction / entry-stop-tp keyword / coin) plus a price-like number are
+present. Diagnostics use candidate_reason() to say why a message was
+rejected instead of silently dropping it.
+"""
 import re
 
-DIR_LONG = re.compile(r"做多|看多|多单|long|买入|开多", re.I)
-DIR_SHORT = re.compile(r"做空|看空|空单|short|卖出|开空", re.I)
-KEYS = re.compile(r"入场|进场|开仓|止损|止盈|目标|挂单|限价|体验单|市价")
+DIR_LONG = re.compile(
+    r"继续多|繼續多|做多|看多|多单|多單|多头|多頭|long|买入|買入|开多|開多|入多|接多|去多|想多"
+    r"|(?:附近|一带|一帶|回踩|反弹|反彈)多|多一下|多头限价|多頭限價", re.I)
+DIR_SHORT = re.compile(
+    r"继续空|繼續空|做空|看空|空单|空單|空头|空頭|short|卖出|賣出|开空|開空|入空|接空|去空|想空"
+    r"|(?:附近|一带|一帶|反弹|反彈|冲高|衝高)空|空一下|空头限价|空頭限價", re.I)
+KEYS = re.compile(
+    r"入场|入場|进场|進場|开仓|開倉|止损|止損|停损|停損|止盈|獲利了結|获利了结"
+    r"|目标|目標|挂单|掛單|限价|限價|体验单|體驗單|市价|市價|接单|接單")
 NUM = re.compile(r"\d+(?:\.\d+)?")
-COIN = re.compile(r"\b(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LINK|TON|SUI|PEPE|WIF|NEAR|ARB|OP|INJ|TIA|SEI|ORDI|JUP|ENA|ONDO|TAO|FET|RENDER|APT|FIL|ATOM|LTC|BCH|ETC|UNI|AAVE|MKR|SNX|CRV|LDO|GMX|DYDX|IMX|STX|KAS|HBAR|VET|ALGO|FTM|SAND|MANA|AXS|GALA|CHZ|FLOW|EGLD|THETA|XTZ|EOS|NEO|IOTA|ZEC|DASH|XMR|TRX|SHIB|FLOKI|BONK|JASMY|PYTH|WLD|STRK|ZK|BLUR|ENS|COMP|YFI|SUSHI|1INCH|ZIL|BAT|ENJ|HOT|ONE|CELO|KAVA|ROSE|MINA|ANKR|CTSI|SKL|STORJ|GLM|BAND|OCEAN|RSR|NMR|RLC|TRB|AKRO|CTK|DODO|FORTH|GHST|HARD|IRIS|KEEP|KMD|LOOM|MDT|NKN|OGN|OMG|PAXG|PERP|PHA|POLY|POND|POWR|QNT|RAD|REEF|REN|REQ|RIF|RPL|RVN|SC|STMX|STPT|STRAX|SUPER|SYS|TFUEL|TOMO|TROY|TRU|UMA|UTK|VTHO|WAN|WAXP|WIN|WRX|XEM|XVG|YFII|ZEN|ZRX|1000PEPE|1000SHIB|1000FLOKI|1000BONK|1000LUNC|XAU|XAG|WTI|NVDA|TSLA|AAPL|MSFT|AMZN|GOOGL|META|MU|AMD|COIN|MSTR)\b", re.I)
-CLUB_RE = re.compile(r"体验单|挂单|限价")
+COIN = re.compile(r"(?<![A-Za-z0-9])(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LINK|TON|SUI|PEPE|WIF|NEAR|ARB|OP|INJ|TIA|SEI|ORDI|JUP|ENA|ONDO|TAO|FET|RENDER|APT|FIL|ATOM|LTC|BCH|ETC|UNI|AAVE|MKR|SNX|CRV|LDO|GMX|DYDX|IMX|STX|KAS|HBAR|VET|ALGO|FTM|SAND|MANA|AXS|GALA|CHZ|FLOW|EGLD|THETA|XTZ|EOS|NEO|IOTA|ZEC|DASH|XMR|TRX|SHIB|FLOKI|BONK|JASMY|PYTH|WLD|STRK|ZK|BLUR|ENS|COMP|YFI|SUSHI|1INCH|ZIL|BAT|ENJ|HOT|ONE|CELO|KAVA|ROSE|MINA|ANKR|CTSI|SKL|STORJ|GLM|BAND|OCEAN|RSR|NMR|RLC|TRB|AKRO|CTK|DODO|FORTH|GHST|HARD|IRIS|KEEP|KMD|LOOM|MDT|NKN|OGN|OMG|PAXG|PERP|PHA|POLY|POND|POWR|QNT|RAD|REEF|REN|REQ|RIF|RPL|RVN|SC|STMX|STPT|STRAX|SUPER|SYS|TFUEL|TOMO|TROY|TRU|UMA|UTK|VTHO|WAN|WAXP|WIN|WRX|XEM|XVG|YFII|ZEN|ZRX|1000PEPE|1000SHIB|1000FLOKI|1000BONK|1000LUNC|XAU|XAG|WTI|NVDA|TSLA|AAPL|MSFT|AMZN|GOOGL|META|MU|AMD|COIN|MSTR|HYPE|CRCL)(?![A-Za-z0-9])", re.I)
+# Generic pair mentions for coins outside the known list: #GENIUS, GENIUS/USDT,
+# GENIUSUSDT, #SKHYNIX. Excludes common non-coin tickers via stopword check.
+PAIR = re.compile(r"#?([A-Za-z][A-Za-z0-9]{1,14})\s*(?:/\s*USDT|USDT\b)")
+HASHTAG = re.compile(r"#([A-Za-z][A-Za-z0-9]{1,14})\b")
+COIN_STOP = {"USDT", "USD", "LONG", "SHORT", "SL", "TP", "VIP", "AI", "OK"}
+CLUB_RE = re.compile(r"体验单|體驗單|挂单|掛單|限价|限價")
 
 
-def is_signal_candidate(text: str, is_club: bool) -> bool:
+def find_coin(text):
+    m = PAIR.search(text or "")
+    if m and m.group(1).upper() not in COIN_STOP:
+        return m.group(1).upper()
+    m = COIN.search(text or "")
+    if m:
+        return m.group(1).upper()
+    m = HASHTAG.search(text or "")
+    if m and m.group(1).upper() not in COIN_STOP:
+        return m.group(1).upper()
+    return None
+
+
+def candidate_reason(text: str, is_club: bool, pinned: bool = False):
+    """Return (is_candidate, reason). Reason explains a rejection for
+    diagnostics/logging; empty when accepted."""
     if not text or not text.strip():
-        return False
-    if is_club and not CLUB_RE.search(text):
-        return False
-    if not (DIR_LONG.search(text) or DIR_SHORT.search(text)):
-        return False
-    if not KEYS.search(text) or len(NUM.findall(text)) < 2:
-        return False
-    return True
+        return False, "空文本"
+    if is_club and not pinned and not CLUB_RE.search(text):
+        return False, "俱乐部群未含体验单/挂单/限价"
+    has_dir = bool(DIR_LONG.search(text) or DIR_SHORT.search(text))
+    has_key = bool(KEYS.search(text))
+    has_coin = find_coin(text) is not None
+    nums = len(NUM.findall(text))
+    if nums == 0:
+        return False, "无价格数字"
+    if has_dir and has_key:
+        return True, ""
+    if has_dir and has_coin and nums >= 2:
+        return True, ""
+    if has_key and has_coin and nums >= 2:
+        return True, ""
+    if is_club and pinned and has_dir:
+        return True, ""
+    missing = []
+    if not has_dir:
+        missing.append("方向词")
+    if not has_key:
+        missing.append("入场/止损/止盈词")
+    if not has_coin:
+        missing.append("币种")
+    if nums < 2:
+        missing.append("第二个数字")
+    return False, "缺" + "、".join(missing)
+
+
+def is_signal_candidate(text: str, is_club: bool, pinned: bool = False) -> bool:
+    return candidate_reason(text, is_club, pinned)[0]
 
 
 def _nums(s):
@@ -34,20 +93,34 @@ def _nums(s):
 
 
 def parse(text: str) -> dict:
-    coin_m = COIN.search(text)
-    coin = coin_m.group(1).upper() if coin_m else None
+    coin = find_coin(text)
+    # Direction: earliest direction word wins when both sides appear
+    # (e.g. "止损后手准备46666继续空" style follow-ups, or 多空都提的分析帖
+    # 以先出现的开单方向为准).
+    lm, sm = DIR_LONG.search(text), DIR_SHORT.search(text)
     direction = None
-    if DIR_LONG.search(text) and not DIR_SHORT.search(text):
+    if lm and sm:
+        direction = "long" if lm.start() <= sm.start() else "short"
+    elif lm:
         direction = "long"
-    elif DIR_SHORT.search(text) and not DIR_LONG.search(text):
+    elif sm:
         direction = "short"
 
-    def grab(pat):
-        m = re.search(pat + r"[^0-9]{0,6}([0-9]+(?:\.[0-9]+)?(?:(?:\s*[-/、,，]\s*|\s+)[0-9]+(?:\.[0-9]+)?)*)", text)
-        return m.group(1) if m else None
+    def grab(*pats):
+        # Try labels in priority order: an explicit 進場價 beats a stray
+        # 限價 mention earlier in the text (多頭限價單 槓桿：17倍 ...).
+        for pat in pats:
+            m = re.search(pat + r"[^0-9]{0,6}([0-9]+(?:\.[0-9]+)?(?:(?:\s*[-/、,，]\s*|\s+)[0-9]+(?:\.[0-9]+)?)*)", text)
+            if m:
+                return m.group(1)
+        return None
 
-    entry = _nums(grab(r"(?:入场|进场|开仓价?|挂单价?|限价)"))
-    sl_list = _nums(grab(r"(?:止损|SL|sl)"))
-    tp = _nums(grab(r"(?:止盈|目标|TP|tp)"))
+    entry = _nums(grab(r"(?:入场价|入場價|进场价|進場價|开仓价|開倉價|挂单价|掛單價)",
+                       r"(?:入场|入場|进场|進場|开仓|開倉)",
+                       r"(?:限价|限價|市价|市價)"))
+    sl_list = _nums(grab(r"(?:止损价|止損價|停损价|停損價)",
+                         r"(?:止损|止損|停损|停損|SL|sl)"))
+    tp = _nums(grab(r"(?:止盈价|獲利了結價|获利了结价|目标价|目標價)",
+                    r"(?:止盈|獲利了結|获利了结|目标|目標|TP|tp)"))
     return {"coin": coin, "direction": direction, "entry": entry,
             "sl": sl_list[0] if sl_list else None, "tp": tp}
