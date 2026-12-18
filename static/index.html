@@ -1334,6 +1334,8 @@ async function loadChart(silent){
   const keepRange=silent&&CHART.chart?
    CHART.chart.timeScale().getVisibleLogicalRange():null;
   CHART.candles=d.candles;CHART.symbol=d.symbol||'';
+  if(d.source&&d.source!=CHART.source){CHART.source=d.source;$('chart-source').value=d.source;
+   chartHint('指定交易所 K 线没拉到，已自动换'+esc(d.source)+'显示',false);}
   $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
   setSeriesData();drawSignalLines();applyStudyVisibility();
   if(!silent){CHART._follow=true;

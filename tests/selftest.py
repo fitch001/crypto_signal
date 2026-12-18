@@ -1228,6 +1228,14 @@ try:
     raise AssertionError("should raise ChartError")
 except chart.ChartError as e:
     assert "请求失败" in str(e), e
+# 指定家网络失败 -> 自动换家兜底，source 为实际来源
+def _bn_down(request):
+    if request.url.host == "fapi.binance.com":
+        raise _httpx.ConnectError("boom", request=request)
+    return _kline_handler(request)
+_got = asyncio.run(chart.fetch_klines(
+    "ETH", "币安", "1h", transport=_httpx.MockTransport(_bn_down)))
+assert _got["source"] == "欧易" and _got["requested_source"] == "币安", _got
 print("chart klines ok")
 
 # 图表币种行情订阅：watch 币种进对应家 desired 集，别家不订
@@ -1504,7 +1512,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.23", state.VERSION
+assert state.VERSION == "4.24", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",

@@ -121,40 +121,44 @@ async def fetch_klines(coin, source="币安", interval="15m", proxy="",
                        transport=None):
     """拉一页历史 K 线。返回 {coin, source, symbol, interval, candles}。
 
-    指定交易所没有该合约 / 接口不通时抛 ChartError（前端提示+重试），
-    不擅自换交易所——来源由用户/信号价格来源决定。"""
+    指定交易所请求失败（网络/代理/限流）时自动换另外两家兜底，
+    返回的 source 为实际来源；指定交易所明确没有该合约时不换家，
+    直接报错让用户决定。"""
     coin = normalize_coin(coin)
     if source not in binance.SOURCES:
         source = "币安"
     if interval not in INTERVALS:
         interval = "15m"
-    variants = binance.candidates(coin).get(source, [])
-    if not variants:
+    if not binance.candidates(coin).get(source, []):
         raise ChartError(f"无法识别币种 {coin}")
     kwargs = {"timeout": 15, "trust_env": False}
     if proxy:
         kwargs["proxy"] = proxy
     if transport is not None:
         kwargs["transport"] = transport
-    saw_failed = False
+    order = [source] + [s for s in binance.SOURCES if s != source]
     async with httpx.AsyncClient(**kwargs) as client:
-        for symbol, divisor in variants:
-            try:
-                status, candles = await _try_klines(
-                    client, source, symbol, interval)
-            except Exception:
-                status, candles = "failed", None
-            if status == "ok" and candles:
-                if divisor != 1:
-                    for cd in candles:
-                        for k in ("open", "high", "low", "close"):
-                            cd[k] /= divisor
-                return {"coin": coin, "source": source, "symbol": symbol,
-                        "interval": interval, "candles": candles}
-            if status == "failed":
-                saw_failed = True
-    if saw_failed:
-        raise ChartError(
-            f"{source} K 线接口请求失败（网络/代理/限流），稍后重试；"
-            f"若持续失败检查设置里的代理是否放行{source}域名")
-    raise ChartError(f"{source}没有 {coin} 的 USDT 永续合约，换一家交易所试试")
+        for src in order:
+            saw_failed = False
+            for symbol, divisor in binance.candidates(coin).get(src, []):
+                try:
+                    status, candles = await _try_klines(
+                        client, src, symbol, interval)
+                except Exception:
+                    status, candles = "failed", None
+                if status == "ok" and candles:
+                    if divisor != 1:
+                        for cd in candles:
+                            for k in ("open", "high", "low", "close"):
+                                cd[k] /= divisor
+                    return {"coin": coin, "source": src, "symbol": symbol,
+                            "interval": interval, "candles": candles,
+                            "requested_source": source}
+                if status == "failed":
+                    saw_failed = True
+            if src == source and not saw_failed:
+                raise ChartError(
+                    f"{source}没有 {coin} 的 USDT 永续合约，换一家交易所试试")
+    raise ChartError(
+        f"{source} K 线接口请求失败（网络/代理/限流），另外两家也未拉到；"
+        f"稍后重试，若持续失败检查设置里的代理是否放行交易所域名")
