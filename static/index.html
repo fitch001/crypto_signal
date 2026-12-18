@@ -76,6 +76,14 @@ table.kv td:first-child{color:#8a94a6;width:150px}
 .analysis{margin-top:10px;border-top:1px dashed #e4e7ed;padding-top:10px;font-size:13.5px;line-height:1.7;color:#3d4654}
 .card .ops{margin-top:12px;display:flex;gap:8px}
 .empty{color:#8a94a6;padding:36px;text-align:center;border:1px dashed #d9dee6;border-radius:8px;background:#fff}
+/* ===== chart ===== */
+#chart-wrap{background:#131722;border:1px solid #e4e7ed;border-radius:8px;overflow:hidden;position:relative}
+#chart-frame{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;display:block}
+#chart-hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#d1d4dc;
+ font-size:13.5px;line-height:1.8;text-align:center;padding:30px;background:#131722}
+#chart-hint.on{display:flex}
+.interval-btn.on{background:#1668dc;color:#fff;border-color:#1668dc}
+.toolbar input{width:170px}.toolbar select{width:auto}
 /* ===== settings ===== */
 form.settings{display:grid;grid-template-columns:190px 1fr;gap:12px 16px;max-width:820px;align-items:center}
 form.settings label{color:#5f6878;font-size:13.5px;text-align:right}
@@ -126,6 +134,8 @@ textarea{min-height:150px;line-height:1.6}
     <a data-view="all" onclick="show('all')">≡<span class="lbl">全部信号</span><span class="cnt" id="cnt-all">0</span></a>
     <a data-view="tg" onclick="show('tg')">✈<span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
     <a data-view="kol" onclick="show('kol')">◎<span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
+    <div class="grp">图表</div>
+    <a data-view="chart" onclick="show('chart')">📈<span class="lbl">图表</span></a>
     <div class="grp">系统</div>
     <a data-view="settings" onclick="show('settings')">⚙<span class="lbl">设置</span></a>
   </nav>
@@ -176,6 +186,24 @@ textarea{min-height:150px;line-height:1.6}
       </div>
       <div id="signal-list"></div>
     </section>
+    <!-- 图表（TradingView） -->
+    <section class="view" id="view-chart">
+      <div class="toolbar">
+        <select id="chart-coin" onchange="chartFromSelect()"></select>
+        <input id="chart-manual" placeholder="手动输入币种，如 BTC / XAU" onkeydown="if(event.key=='Enter')chartFromManual()">
+        <button class="btn ghost small" onclick="chartFromManual()">看图</button>
+        <select id="chart-source" onchange="loadChart()">
+          <option value="币安">币安</option><option value="欧易">欧易</option><option value="Bitget">Bitget</option>
+        </select>
+        <span id="chart-intervals"></span>
+        <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
+      </div>
+      <div id="chart-wrap">
+        <iframe id="chart-frame" title="TradingView 图表" allowfullscreen></iframe>
+        <div id="chart-hint">TradingView 图表加载中…<br>图表需联网加载 tradingview.com；长时间空白多半是网络/代理未放行该域名，检查代理设置后刷新本页。</div>
+      </div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">图表由 TradingView 官方 widget 提供（公开嵌入，无需 Key），符号按信号价格来源选对应交易所永续；倍数币币安用 1000x 名，XAU 用币安黄金永续。</div>
+    </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
       <div class="panel">
@@ -217,6 +245,8 @@ textarea{min-height:150px;line-height:1.6}
       <label>局域网访问</label><select id="lan_enabled"><option value="false">关（仅本机）</option><option value="true">开（手机可看）</option></select>
       <label>局域网密码</label><input id="lan_password" type="password">
       <div class="hint">端口/局域网开关改完需重启程序生效。</div>
+      <label>日志保留天数</label><input id="log_retention_days" type="number" min="1" max="90">
+      <div class="hint">程序启动时和每天自动清理超过保留天数的轮转日志（data/app.log.*），日志总占用上限 16MB；配置、数据库、登录会话不会被清理。</div>
       <label></label><button class="btn" style="padding:10px" onclick="saveSettings()">保存设置</button>
       </form>
       </div>
@@ -248,13 +278,15 @@ textarea{min-height:150px;line-height:1.6}
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
 const SELECTED=new Set(); /* 勾选的信号 id；切页/筛选/SSE 刷新都保留，只剔除已下板的 */
-const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',settings:'设置'};
+const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',chart:'图表',settings:'设置'};
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
  $('view-overview').classList.toggle('on',v=='overview');
  $('view-list').classList.toggle('on',['all','tg','kol'].includes(v));
  $('view-settings').classList.toggle('on',v=='settings');
+ $('view-chart').classList.toggle('on',v=='chart');
+ if(v=='chart')initChart();
  if(v=='settings')loadSettings();
  if(['all','tg','kol'].includes(v))renderList();
  if(v=='overview')renderOverview();
@@ -306,6 +338,7 @@ function card(s){
  <div class="ops">
  <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
  <button class="btn ghost small" onclick="reanalyze('${s.id}')">重新分析</button>
+ ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}')">📈 看图</button>`:''}
  <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
  </div></div>`;}
 /* ===== 勾选批量管理 ===== */
@@ -317,7 +350,7 @@ function currentList(){ /* 当前页实际显示的信号（全选范围） */
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
  return list;}
 function updateBatchBar(){
- $('batch-bar').classList.toggle('on',VIEW!='settings');
+ $('batch-bar').classList.toggle('on',!['settings','chart'].includes(VIEW));
  $('sel-count').textContent='已选 '+SELECTED.size+' 条';
  $('sel-del-btn').disabled=!SELECTED.size;
  $('sel-none-btn').disabled=!SELECTED.size;}
@@ -326,8 +359,10 @@ function toggleSelect(id,box){
  const c=box.closest('.card');if(c)c.classList.toggle('selected',box.checked);
  updateBatchBar();}
 function selectAll(){currentList().forEach(s=>SELECTED.add(s.id));
+ if(VIEW=='chart')renderChartOptions();
  if(VIEW=='overview')renderOverview();else renderList();updateBatchBar();}
 function clearSelection(){SELECTED.clear();
+ if(VIEW=='chart')renderChartOptions();
  if(VIEW=='overview')renderOverview();else if(['all','tg','kol'].includes(VIEW))renderList();
  updateBatchBar();}
 async function deleteSelected(){
@@ -417,6 +452,7 @@ async function refresh(){
  pf.className='pill '+(anyDown?'bad':fd.connected?'ok':'');
  pf.title=(fd.detail||'')+'\n✓已连接逐秒 · ✗已断开走20秒轮询 · —无该家币种';
  pf.innerHTML=`<i></i>行情流 ${['币安','欧易','Bitget'].map(vmark).join(' ')}`;
+ if(VIEW=='chart')renderChartOptions();
  if(VIEW=='overview')renderOverview();
  if(['all','tg','kol'].includes(VIEW))renderList();
  updateBatchBar();}
@@ -520,7 +556,7 @@ async function sendChat(){
  }catch(e){typing.textContent='网络错误：'+e;}
  CHAT_BUSY=false;$('chat-send').disabled=false;$('chatinput').focus();}
 /* ===== 设置 ===== */
-const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','llm_recognize_prompt','port','lan_password'];
+const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','llm_recognize_prompt','port','lan_password','log_retention_days'];
 async function loadSettings(){const c=await(await fetch('/api/settings')).json();
  FIELDS.forEach(f=>$(f).value=c[f]??'');
  $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
@@ -528,7 +564,7 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
- o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;
+ o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;o.log_retention_days=Math.max(1,+o.log_retention_days||7);
  o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
  o.llm_semantic_enabled=$('llm_semantic_enabled').value=='true';
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
@@ -547,6 +583,52 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
  if(r.ok){$('models').innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join('');
   $('msg').textContent='连接成功，拉到 '+r.models.length+' 个模型，点模型框下拉选择后保存。';}
  else $('msg').textContent='连接失败：'+(r.error||'');}
+/* ===== TradingView 图表 ===== */
+let CHART={coin:'BTC',source:'币安',interval:'15',inited:false};
+const INTERVALS=[['1','1m'],['5','5m'],['15','15m'],['60','1h'],['240','4h'],['D','1d']];
+function chartCoins(){ /* 看板币种去重，带价格来源 */
+ const seen=new Map();
+ SIGNALS.forEach(s=>{if(s.coin&&!seen.has(s.coin))seen.set(s.coin,s.price_source||'币安');});
+ return [...seen.entries()];}
+function renderChartOptions(){
+ const sel=$('chart-coin');const cur=sel.value;
+ const coins=chartCoins();
+ sel.innerHTML=coins.length?coins.map(([c,src])=>
+  `<option value="${esc(c)}|${esc(src)}">${esc(c)}（${esc(src)}）</option>`).join('')
+  :'<option value="BTC|币安">BTC（币安）</option>';
+ if([...sel.options].some(o=>o.value==cur))sel.value=cur;
+ else if(coins.length&&!CHART.inited){CHART.coin=coins[0][0];CHART.source=coins[0][1];
+  sel.value=coins[0][0]+'|'+coins[0][1];}}
+function renderIntervals(){
+ $('chart-intervals').innerHTML=INTERVALS.map(([v,l])=>
+  `<button class="btn ghost small interval-btn${CHART.interval==v?' on':''}" onclick="setInterval2('${v}')">${l}</button>`).join(' ');}
+function setInterval2(v){CHART.interval=v;renderIntervals();loadChart();}
+async function loadChart(){
+ $('chart-source').value=CHART.source;
+ let symbol='BINANCE:'+CHART.coin+'USDT.P';
+ try{const r=await(await fetch('/api/chart-symbol?coin='+encodeURIComponent(CHART.coin)
+   +'&source='+encodeURIComponent(CHART.source))).json();
+  if(r.symbol)symbol=r.symbol;}catch(e){}
+ $('chart-symbol').textContent=symbol;
+ const params=new URLSearchParams({symbol,interval:CHART.interval,theme:'dark',
+  style:'1',locale:'zh_CN',timezone:'Asia/Shanghai',hidesidetoolbar:'0',
+  symboledit:'1',saveimage:'0',allow_symbol_change:'1'});
+ const frame=$('chart-frame'),hint=$('chart-hint');
+ hint.classList.add('on');
+ frame.onload=()=>hint.classList.remove('on');
+ clearTimeout(frame._t);
+ frame._t=setTimeout(()=>{if(hint.classList.contains('on'))
+  hint.innerHTML='TradingView 图表还没加载出来。<br>图表需联网加载 tradingview.com；代理环境下若该域名未放行会一直空白，检查代理/网络后重新点「图表」页或换周期重试。';},8000);
+ frame.src='https://www.tradingview.com/widgetembed/?'+params.toString();}
+function initChart(){renderChartOptions();renderIntervals();
+ if(!CHART.inited){CHART.inited=true;loadChart();}}
+function chartFromSelect(){const[coin,source]=$('chart-coin').value.split('|');
+ CHART.coin=coin;CHART.source=source||'币安';loadChart();}
+function chartFromManual(){const v=$('chart-manual').value.trim().toUpperCase();
+ if(!v)return;CHART.coin=v.replace(/[/-]USDT$/,'').replace(/USDT$/,'');loadChart();}
+function openChart(coin,source){CHART.coin=coin;CHART.source=source||'币安';
+ CHART.inited=true;show('chart');renderChartOptions();renderIntervals();loadChart();}
+
 refresh();setInterval(refresh,30000);
 /* ===== 行情流逐秒价格（节流渲染：每秒最多刷一次 DOM） ===== */
 let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_REMOVED=false;

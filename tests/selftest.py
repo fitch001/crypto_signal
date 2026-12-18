@@ -2,7 +2,7 @@
 import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app import binance, config, db, feed, kol, llm, notify, state, tg, tray
+from app import binance, chart, config, db, feed, kol, llm, logclean, notify, state, tg, tray
 from app.parser import candidate_reason, is_signal_candidate, parse
 
 # 1) parser
@@ -898,6 +898,53 @@ assert db.get("tg:feed:okx")["price"] == 3.21   # stale binance tick ignored
 db.clear_board()
 print("okx/bitget feeds ok")
 
+
+# 12) 日志定时清理：只删过期/超限轮转日志，不碰配置/数据库/会话/当前日志
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    now_ts = time.time()
+    def _mk(name, age_days, size=100):
+        path = os.path.join(td, name)
+        with open(path, "wb") as f:
+            f.write(b"x" * size)
+        t = now_ts - age_days * 86400
+        os.utime(path, (t, t))
+        return path
+    _mk("app.log", 30)                 # 当前日志：再旧也不删
+    _mk("app.log.1", 8)                # 过期轮转 -> 删
+    _mk("app.log.2", 1)                # 未过期 -> 留
+    _mk("other.log.3", 10)             # 其他旧轮转 -> 删
+    _mk("config.json", 30)             # 配置不碰
+    _mk("signals.db", 30)              # 数据库不碰
+    _mk("tg.session", 30)              # 会话不碰
+    stats = logclean.cleanup_logs(td, keep_days=7, now=now_ts)
+    left = sorted(os.listdir(td))
+    assert left == ["app.log", "app.log.2", "config.json",
+                    "signals.db", "tg.session"], left
+    assert sorted(stats["deleted"]) == ["app.log.1", "other.log.3"], stats
+    # 总量上限：未过期但超限时从最旧轮转开始删，当前日志保留
+    _mk("app.log.1", 2, size=5000)
+    _mk("app.log.3", 3, size=5000)
+    stats = logclean.cleanup_logs(td, keep_days=7, max_total_bytes=6000,
+                                  now=now_ts)
+    left = sorted(os.listdir(td))
+    assert "app.log" in left and "app.log.3" not in left, left
+    assert stats["total_bytes"] <= 6000, stats
+print("log cleanup ok")
+
+# 13) TradingView 符号映射：按价格来源选永续，倍数币/TradFi 合理映射
+assert chart.tv_symbol("BTC", "币安") == "BINANCE:BTCUSDT.P"
+assert chart.tv_symbol("ETH", "欧易") == "OKX:ETHUSDT.P"
+assert chart.tv_symbol("SOL", "Bitget") == "BITGET:SOLUSDT.P"
+assert chart.tv_symbol("PEPE", "币安") == "BINANCE:1000PEPEUSDT.P"
+assert chart.tv_symbol("PEPE", "欧易") == "OKX:PEPEUSDT.P"
+assert chart.tv_symbol("1000PEPE", "币安") == "BINANCE:1000PEPEUSDT.P"
+assert chart.tv_symbol("1000PEPE", "Bitget") == "BITGET:PEPEUSDT.P"
+assert chart.tv_symbol("XAU", "币安") == "BINANCE:XAUUSDT.P"
+assert chart.tv_symbol("xau/usdt", "欧易") == "OKX:XAUUSDT.P"
+assert chart.tv_symbol("", "币安") == "BINANCE:BTCUSDT.P"
+print("chart symbol ok")
+
 # 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
@@ -925,5 +972,13 @@ assert "data-source-for" in html and "price_source" in html
 # three-venue feed status: pill marks + per-venue overview rows
 assert "vmark" in html and "STATUS.feeds" in html
 assert "行情流" in html and "走 20 秒轮询兜底" in html
+# chart page hooks: sidebar tab, widget embed, coin select, intervals, card button
+assert 'data-view="chart"' in html and "view-chart" in html and "图表" in html
+assert "tradingview.com/widgetembed" in html and "chart-frame" in html
+assert "chart-coin" in html and "chart-manual" in html and "chart-source" in html
+assert "INTERVALS" in html and "setInterval2" in html and "loadChart" in html
+assert "openChart" in html and "看图" in html and "/api/chart-symbol" in html
+assert "chart-hint" in html and "tradingview.com" in html
+assert "log_retention_days" in html and "日志保留天数" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

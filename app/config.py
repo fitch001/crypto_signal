@@ -51,6 +51,7 @@ DEFAULTS = {
     "notify_enabled": True,     # Windows toast on new signal
     "notify_mode": "all",       # all = every new signal; feasible = only 可行/谨慎可行 after AI analysis
     "tg_debug_log": False,      # log prefilter-rejected TG candidates to app.log
+    "log_retention_days": 7,    # 轮转日志保留天数，程序每天自动清理过期日志
 }
 
 _lock = threading.Lock()

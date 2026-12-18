@@ -3,7 +3,7 @@ import asyncio, hashlib, json, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from . import binance, config, db, feed, kol, llm, notify, state, tg
+from . import binance, chart, config, db, feed, kol, llm, logclean, notify, state, tg
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
@@ -149,11 +149,25 @@ async def on_feed_prices(prices, source="币安"):
         state.broadcast("prices", {"updates": updates, "removed": removed})
 
 
+async def log_clean_loop():
+    """启动时清一次，之后每天清一次过期轮转日志（保留天数见设置）。"""
+    while True:
+        try:
+            cfg = config.load()
+            await asyncio.to_thread(
+                logclean.cleanup_logs, config.DATA,
+                cfg.get("log_retention_days", 7))
+        except Exception:
+            pass
+        await asyncio.sleep(24 * 3600)
+
+
 @asynccontextmanager
 async def lifespan(app):
     tasks = [asyncio.create_task(tg.run(on_new)),
              asyncio.create_task(kol.run(on_new)),
-             asyncio.create_task(price_loop())]
+             asyncio.create_task(price_loop()),
+             asyncio.create_task(log_clean_loop())]
     # 三家行情流：币安/欧易/Bitget 各一条，币种按来源优先级分配
     tasks += [asyncio.create_task(f.run())
               for f in feed.all_feeds(on_feed_prices)]
@@ -202,6 +216,13 @@ def _sync_recognizer():
 async def get_board():
     _sync_recognizer()
     return {"signals": db.board(), "status": state.status}
+
+
+@app.get("/api/chart-symbol")
+async def chart_symbol(coin: str = "BTC", source: str = "币安"):
+    """TradingView 符号映射（按价格来源选交易所永续）。"""
+    return {"coin": coin, "source": source,
+            "symbol": chart.tv_symbol(coin, source)}
 
 
 @app.get("/api/status")
