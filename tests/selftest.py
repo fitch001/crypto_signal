@@ -3,32 +3,47 @@ import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import binance, db, kol, llm, notify, state, tg, tray
-from app.parser import is_signal_candidate, parse
+from app.parser import candidate_reason, is_signal_candidate, parse
 
 # 1) parser
 t = "BTC 做多 入场 45000-45500 止损 44000 止盈 47500 49000"
-assert is_signal_candidate(t, False)
+assert is_signal_candidate(t, "channel")
 p = parse(t)
 assert p == {"coin": "BTC", "direction": "long", "entry": [45000, 45500],
              "sl": 44000, "tp": [47500, 49000]}, p
-assert not is_signal_candidate("今天行情不错", False)
-assert not is_signal_candidate(t, True)  # club needs 体验单/挂单/限价
-assert is_signal_candidate("体验单 ETH 做空 挂单 1500 止损 1550", True)
+assert not is_signal_candidate("今天行情不错", "channel")
+# 交流群严格规则：结构单（入场+止损标签齐全）通过，闲聊/晒单/口头喊单拒
+assert is_signal_candidate(t, "group")
+assert is_signal_candidate("体验单 ETH 做空 挂单 1500 止损 1550", "group")
+assert is_signal_candidate("策略单 BTC 做多 45000", "group")
+assert is_signal_candidate("布局单 ETH 限价单 1500 做空", "group")
+for chat in ("BTC 要涨了冲", "我刚多了一单 BTC 45000 赚麻了",
+             "ETH 1500 附近想空一下", "晒单 BTC 做多 45000 止盈了",
+             "兄弟们 45000 做多冲冲冲"):
+    assert not is_signal_candidate(chat, "group"), chat
+    ok_g, reason_g = candidate_reason(chat, "group")
+    assert "交流群闲聊过滤" in reason_g, reason_g
+# 同一句口语单：频道放宽通过，交流群拒
+assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", "channel")
+assert not is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", "group")
+# 置顶同规则，不放宽
+assert not is_signal_candidate("BTC 要涨了冲", "group", pinned=True)
+assert is_signal_candidate("体验单 BTC 做多 限价 45000 止损 44000",
+                           "group", pinned=True)
 # traditional-Chinese + informal real-world formats (from old board samples)
 trad = "🎄 幣種：#UNI/USDT 買入：多頭限價單 槓桿：17倍 進場價：3.977美元 獲利了結價：4.234$ 停損價：3.695$"
-assert is_signal_candidate(trad, False), trad
+assert is_signal_candidate(trad, "channel"), trad
 pt = parse(trad)
 assert pt["coin"] == "UNI" and pt["direction"] == "long" and pt["entry"] == [3.977] \
     and pt["sl"] == 3.695 and pt["tp"] == [4.234], pt
-assert is_signal_candidate("41-42去多CRCL圆环互联", False)
+assert is_signal_candidate("41-42去多CRCL圆环互联", "channel")
 assert parse("41-42去多CRCL圆环互联")["coin"] == "CRCL"
-assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", False)
+assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给67.3", "channel")
 assert parse("hype想空 66.66试试 轻仓带止损 止损就给67.3")["coin"] == "HYPE"
-assert is_signal_candidate("NEAR 2.3570-2.42附近空 止损；2.45附近 止盈；2.26-2.15附近", False)
-assert is_signal_candidate("GENIUS/USDT 進場;市价轻仓-0.2587附近多", False)
-assert not is_signal_candidate("兄弟们今天大盘震荡 45000 46000 来回", False)
-from app.parser import candidate_reason
-ok_r, reason = candidate_reason("闲聊", False)
+assert is_signal_candidate("NEAR 2.3570-2.42附近空 止损；2.45附近 止盈；2.26-2.15附近", "channel")
+assert is_signal_candidate("GENIUS/USDT 進場;市价轻仓-0.2587附近多", "channel")
+assert not is_signal_candidate("兄弟们今天大盘震荡 45000 46000 来回", "channel")
+ok_r, reason = candidate_reason("闲聊", "channel")
 assert not ok_r and reason
 print("parser ok")
 
@@ -177,8 +192,9 @@ class FakeMsg:
         self.date = datetime.fromtimestamp(ts, tz=timezone.utc)
 
 class FakeEnt:
-    def __init__(self, cid, title):
+    def __init__(self, cid, title, megagroup=False, broadcast=False):
         self.id, self.title = cid, title
+        self.megagroup, self.broadcast = megagroup, broadcast
 
 class FakeDialog:
     def __init__(self, ent):
@@ -204,7 +220,7 @@ class FakeClient:
         for cid in sorted(self.dialog_club_ids):
             is_archived = cid in (6087108316,)
             if is_archived == bool(archived):
-                yield FakeDialog(FakeEnt(cid, tg.CLUB_NAMES[cid]))
+                yield FakeDialog(FakeEnt(cid, tg.CLUB_NAMES[cid], megagroup=True))
         if not archived:
             yield FakeDialog(FakeEnt(888, "无关会话"))
     def iter_messages(self, ent, limit=20, filter=None):
@@ -224,9 +240,9 @@ class FakeClient:
 
 async def catchup_checks():
     tg._client = FakeClient()
-    tg._chats.clear(); tg._entities.clear()
+    tg._chats.clear(); tg._entities.clear(); tg._kinds.clear()
     tg._chats[999] = "测试文件夹群"
-    tg._entities[999] = FakeEnt(999, "测试文件夹群")
+    tg._entities[999] = FakeEnt(999, "测试文件夹群", broadcast=True)
     got = []
     async def on_new(sid):
         got.append(sid)
@@ -244,6 +260,10 @@ async def catchup_checks():
     assert new == 5 and err == "", (new, err)
     dg = state.status["tg_diag"]
     assert dg["dialogs_archived"] == 1 and len(dg["club_found"]) == 2, dg
+    # 分类计数：2 个俱乐部交流群 + 1 个文件夹发单频道
+    assert dg["group_chats"] == 2 and dg["channel_chats"] == 1, dg
+    assert dg["group_rejected"] >= 2, dg   # 俱乐部群闲聊被严格规则过滤
+    assert any("交流群闲聊过滤" in k for k in dg["reject_reasons"]), dg
     assert dg["inserted"] >= 5 and dg["prefilter_pass"] >= 5, dg
     board_ids = [x["id"] for x in db.board()]
     assert any(i.startswith("tg:6087108316:") for i in board_ids), board_ids
@@ -254,7 +274,7 @@ async def catchup_checks():
         tg._folder_chats = orig
     assert new2 == 0, new2
     # club missing from dialog list -> explicit 未加入 note, others still work
-    tg._entities.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群")
+    tg._entities.clear(); tg._kinds.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群", broadcast=True)
     tg._client = FakeClient(dialog_club_ids={1376870783},
                             msg_id=201)
     tg._folder_chats = lambda client: _empty()
@@ -267,7 +287,7 @@ async def catchup_checks():
         and "已查对话列表" in err3 and "含归档" in err3, err3
     assert "补抓失败" not in err3, err3
     # history pull failure -> failure detail carries chat name + reason
-    tg._entities.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群")
+    tg._entities.clear(); tg._kinds.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群", broadcast=True)
     tg._client = FakeClient(fail_ids={6087108316}, msg_id=301)
     tg._folder_chats = lambda client: _empty()
     try:
@@ -291,7 +311,9 @@ class FakeEvent:
         return FakeEnt(abs(self.chat_id), "事件群")
 
 async def handler_checks():
-    tg._chats.clear(); tg._chats[1555001234] = "文件夹频道"
+    tg._chats.clear(); tg._kinds.clear()
+    tg._kinds[1555001234] = "channel"; tg._kinds[777] = "group"
+    tg._chats[1555001234] = "文件夹频道"
     tg._chats[777] = "文件夹基本群"
     before = state.status["tg_diag"]["received"]
     cases = [
@@ -311,7 +333,9 @@ async def handler_checks():
                  "tg:1555001234:9004"):
         assert want in ids, (want, ids)
     assert "tg:424242:9005" not in ids
-    assert state.status["tg_diag"]["received"] == before + 4
+    await tg._handle_event(FakeEvent(-777, 9006, "BTC 要涨了冲 45000"))
+    assert "tg:777:9006" not in [x["id"] for x in db.board()]
+    assert state.status["tg_diag"]["received"] == before + 5
 asyncio.run(handler_checks())
 print("tg handler forms ok")
 

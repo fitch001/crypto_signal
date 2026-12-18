@@ -21,6 +21,7 @@ _pending = {}   # login flow state
 _on_new = None
 _chats = {}     # raw chat id -> display name (Crypto folder)
 _entities = {}  # raw chat id -> Telethon entity (folder + clubs)
+_kinds = {}     # raw chat id -> "group" 交流群 / "channel" 发单频道
 _catchup_lock = asyncio.Lock()
 _handler_registered = False
 
@@ -88,7 +89,7 @@ async def _resolve_peers(client, peers):
             continue
         if getattr(ent, "id", None) is None:
             continue
-        _entities[ent.id] = ent
+        _note_entity(ent)
         ids[ent.id] = _ent_name(ent, str(ent.id))
     return ids
 
@@ -117,6 +118,7 @@ async def _folder_chats(client):
         list(getattr(chosen, "pinned_peers", []) or [])
     ids = await _resolve_peers(client, peers)
     state.diag(folder_chats=len(ids))
+    _diag_kinds()
     return ids
 
 
@@ -152,10 +154,12 @@ def _raw_id(cid):
 async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
     """Shared prefilter/parse/insert for realtime + catch-up.
     Returns True when a new signal was inserted."""
-    is_club = raw in CLUB_IDS
-    ok, reason = candidate_reason(text, is_club, pinned=pinned)
+    kind = _kind_of(raw)
+    ok, reason = candidate_reason(text, kind, pinned=pinned)
     if not ok:
         state.diag_reject(reason)
+        if kind == "group":
+            state.diag_inc("group_rejected")
         if config.load().get("tg_debug_log"):
             log.info("TG 预筛拒绝 [%s] %s: %s", name, reason,
                      (text or "")[:160].replace("\n", " | "))
@@ -163,7 +167,7 @@ async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
     state.diag_inc("prefilter_pass")
     ts = msg_date.timestamp() if msg_date else time.time()
     if pinned:
-        # A still-pinned club order is live even if posted days ago;
+        # A still-pinned group order is live even if posted days ago;
         # board lifecycle is 12h from signal_time, so date it from now.
         ts = max(ts, time.time())
     sig = {"id": f"tg:{raw}:{msg_id}", "source": "tg",
@@ -181,6 +185,44 @@ async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
 def _ent_name(ent, fallback=None):
     return (getattr(ent, "title", None)
             or getattr(ent, "first_name", None) or fallback)
+
+
+def _chat_kind(ent):
+    """交流群 vs 发单频道按实体类型自动区分（不硬编码名单）：
+    megagroup/基本群=交流群（严格预筛），broadcast/个人用户=发单频道
+    （放宽预筛）。未知类型返回 None，由调用方兜底。"""
+    if ent is None:
+        return None
+    if getattr(ent, "megagroup", None):
+        return "group"
+    if getattr(ent, "broadcast", None):
+        return "channel"
+    tname = type(ent).__name__
+    if tname == "Chat":
+        return "group"
+    if tname in ("User", "Channel"):
+        return "channel"
+    return None
+
+
+def _note_entity(ent):
+    if ent is None or getattr(ent, "id", None) is None:
+        return
+    _entities[ent.id] = ent
+    kind = _chat_kind(ent)
+    if kind:
+        _kinds[ent.id] = kind
+
+
+def _kind_of(raw):
+    return _kinds.get(raw) or ("group" if raw in CLUB_IDS else "channel")
+
+
+def _diag_kinds():
+    watched = set(_chats) | CLUB_IDS
+    state.diag(
+        group_chats=sum(1 for c in watched if _kind_of(c) == "group"),
+        channel_chats=sum(1 for c in watched if _kind_of(c) == "channel"))
 
 
 async def _prime_entities(client):
@@ -211,7 +253,7 @@ async def _prime_entities(client):
             ent = getattr(d, "entity", None)
             if ent is None or getattr(ent, "id", None) is None:
                 continue
-            _entities[ent.id] = ent
+            _note_entity(ent)
             names[ent.id] = getattr(d, "name", None) or _ent_name(ent, str(ent.id))
             total += 1
             if archived:
@@ -221,6 +263,7 @@ async def _prime_entities(client):
                            if c in _entities],
                club_missing=[CLUB_NAMES[c] for c in sorted(CLUB_IDS)
                              if c not in _entities])
+    _diag_kinds()
     return names
 
 
@@ -277,7 +320,7 @@ async def catch_up(limit_per_chat=20):
                         continue
                     from telethon.tl.types import PeerChannel
                     ent = await _client.get_entity(PeerChannel(raw))
-                    _entities[raw] = ent
+                    _note_entity(ent)
                 name = _ent_name(ent, label)
                 async for msg in _client.iter_messages(ent, limit=limit_per_chat):
                     if msg.date and msg.date.timestamp() < cutoff:
@@ -285,9 +328,9 @@ async def catch_up(limit_per_chat=20):
                     state.diag_inc("catchup_seen")
                     if await _ingest(raw, name, msg.text or "", msg.id, msg.date):
                         new += 1
-                if raw in CLUB_IDS:
-                    # Club experience orders often sit in the pinned
-                    # message, not in recent history.
+                if _kind_of(raw) == "group":
+                    # Group official orders often sit in the pinned
+                    # message, not in recent history. Same strict rule.
                     try:
                         from telethon.tl.types import InputMessagesFilterPinned
                         async for msg in _client.iter_messages(
@@ -302,6 +345,7 @@ async def catch_up(limit_per_chat=20):
             except Exception as e:
                 failures.append(f"{label}({raw})：{_short_reason(e)}")
                 log.warning("TG 补抓会话 %s(%s) 失败: %s", label, raw, e)
+        _diag_kinds()
         notes = []
         if failures:
             notes.append(f"{len(failures)} 个会话补抓失败："
@@ -339,9 +383,10 @@ async def _handle_event(event):
         if raw not in CLUB_IDS and raw not in _chats:
             return
         name = _chats.get(raw) or CLUB_NAMES.get(raw)
-        if not name:
+        if not name or raw not in _kinds:
             chat = await event.get_chat()
-            name = getattr(chat, "title", None) or str(raw)
+            _note_entity(chat)
+            name = name or getattr(chat, "title", None) or str(raw)
         state.diag_inc("received")
         state.diag(last_msg_at=time.time(), last_msg_chat=name)
         await _ingest(raw, name, event.message.text or "",

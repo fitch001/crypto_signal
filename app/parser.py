@@ -27,7 +27,13 @@ COIN = re.compile(r"(?<![A-Za-z0-9])(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LINK|TON|
 PAIR = re.compile(r"#?([A-Za-z][A-Za-z0-9]{1,14})\s*(?:/\s*USDT|USDT\b)")
 HASHTAG = re.compile(r"#([A-Za-z][A-Za-z0-9]{1,14})\b")
 COIN_STOP = {"USDT", "USD", "LONG", "SHORT", "SL", "TP", "VIP", "AI", "OK"}
-CLUB_RE = re.compile(r"体验单|體驗單|挂单|掛單|限价|限價")
+# 交流群（megagroup/基本群）严格规则：群友闲聊、晒单、口头喊单不上板，
+# 只认官方单标记，或入场+止损/止盈标签齐全的结构单。俱乐部群原规则
+# （体验单/挂单/限价）是此规则子集，统一走交流群口径。
+OFFICIAL_RE = re.compile(
+    r"体验单|體驗單|挂单|掛單|限价单|限價單|策略单|策略單|布局单|布局單|限价|限價")
+ENTRY_LABEL = re.compile(r"入场|入場|进场|進場|开仓|開倉")
+SLTP_LABEL = re.compile(r"止损|止損|停损|停損|止盈|獲利了結|获利了结|目标|目標")
 
 
 def find_coin(text):
@@ -43,17 +49,23 @@ def find_coin(text):
     return None
 
 
-def candidate_reason(text: str, is_club: bool, pinned: bool = False):
-    """Return (is_candidate, reason). Reason explains a rejection for
-    diagnostics/logging; empty when accepted."""
+def candidate_reason(text: str, kind: str = "channel", pinned: bool = False):
+    """Return (is_candidate, reason). kind: "group" 交流群严格预筛，
+    "channel" 发单频道放宽预筛（繁体/口语认）。置顶消息同规则，
+    不因置顶放宽。Reason explains a rejection for diagnostics."""
     if not text or not text.strip():
         return False, "空文本"
-    if is_club and not pinned and not CLUB_RE.search(text):
-        return False, "俱乐部群未含体验单/挂单/限价"
     has_dir = bool(DIR_LONG.search(text) or DIR_SHORT.search(text))
     has_key = bool(KEYS.search(text))
     has_coin = find_coin(text) is not None
     nums = len(NUM.findall(text))
+    if kind == "group":
+        official = bool(OFFICIAL_RE.search(text))
+        structured = bool(ENTRY_LABEL.search(text)
+                          and SLTP_LABEL.search(text))
+        if nums >= 1 and (has_dir or has_coin) and (official or structured):
+            return True, ""
+        return False, "交流群闲聊过滤（无官方单标记/结构点位）"
     if nums == 0:
         return False, "无价格数字"
     if has_dir and has_key:
@@ -61,8 +73,6 @@ def candidate_reason(text: str, is_club: bool, pinned: bool = False):
     if has_dir and has_coin and nums >= 2:
         return True, ""
     if has_key and has_coin and nums >= 2:
-        return True, ""
-    if is_club and pinned and has_dir:
         return True, ""
     missing = []
     if not has_dir:
@@ -76,8 +86,9 @@ def candidate_reason(text: str, is_club: bool, pinned: bool = False):
     return False, "缺" + "、".join(missing)
 
 
-def is_signal_candidate(text: str, is_club: bool, pinned: bool = False) -> bool:
-    return candidate_reason(text, is_club, pinned)[0]
+def is_signal_candidate(text: str, kind: str = "channel",
+                        pinned: bool = False) -> bool:
+    return candidate_reason(text, kind, pinned)[0]
 
 
 def _nums(s):

@@ -310,6 +310,8 @@ function renderOverview(){
   ['对话列表（补抓时查）',(dg.dialogs_total??0)+' 个（含归档 '+(dg.dialogs_archived??0)+' 个）'],
   ['俱乐部群已解析',(dg.club_found||[]).join('、')||'—'],
   ['俱乐部群未解析',(dg.club_missing||[]).join('、')||'无'],
+  ['交流群 / 发单频道',(dg.group_chats??0)+' 个交流群（严格：只认官方单/结构单） / '+(dg.channel_chats??0)+' 个发单频道（放宽）'],
+  ['交流群闲聊过滤',(dg.group_rejected??0)+' 条'],
   ['监听收到消息',(dg.received??0)+' 条'+(dg.last_msg_chat?'（最近：'+esc(dg.last_msg_chat)+' '+ago(dg.last_msg_at)+'）':'')],
   ['补抓扫描消息',(dg.catchup_seen??0)+' 条'],
   ['通过预筛 / 新入库',(dg.prefilter_pass??0)+' / '+(dg.inserted??0)+' 条'],

@@ -12,6 +12,9 @@ status = {
         "dialogs_archived": 0,    # of those, archived list
         "club_found": [],         # club chat names resolved
         "club_missing": [],       # club chat names not resolved
+        "group_chats": 0,         # watched 交流群 (megagroup/基本群)
+        "channel_chats": 0,       # watched 发单频道 (broadcast/个人)
+        "group_rejected": 0,      # 交流群闲聊被严格规则过滤
         "received": 0,            # realtime msgs from watched chats
         "catchup_seen": 0,        # msgs scanned by manual catch-up
         "prefilter_pass": 0,      # passed signal prefilter
