@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.7.0
+// @version      0.8.0
 // @description  监控钻石VIP群与禁言发单群（2026-12-19 临时加交流群测试提取链路，测完摘除）：盯会话列表，新消息自动点开提取全文，送本地信号程序。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -72,22 +72,27 @@
   function extractMessages(chat) {
     const msgs = [];
     let lastSender = '';
-    for (const item of document.querySelectorAll('.message-list-item')) {
+    const items = document.querySelectorAll('.message-list-item');
+    let bubbles = 0, contents = 0;
+    for (const item of items) {
       const bubble = item.querySelector('.Message');
       if (!bubble) continue;
+      bubbles++;
       const senderEl = bubble.querySelector('.message-title-name');
       if (senderEl) lastSender = clean(senderEl.textContent);
       const content = bubble.querySelector('.text-content') || bubble.querySelector('.message-content');
       if (!content) continue;
+      contents++;
       const clone = content.cloneNode(true);
       clone.querySelectorAll('.MessageMeta, .message-time').forEach(e => e.remove());
-      let text = clean(clone.innerText || clone.textContent);
+      let text = clean(clone.textContent);
       if (!text || text.length < 2) continue;
       const time = clean((bubble.querySelector('.message-time') || {}).textContent);
       const mid = item.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || '';
       msgs.push({ key: mid ? 'mid' + mid : hash(chat + '|' + time + '|' + text),
                   sender: lastSender, text, time });
     }
+    console.log('[webmon] 提取诊断', chat, '消息项', items.length, '气泡', bubbles, '正文', contents);
     const uniq = [], ks = new Set();
     for (const m of msgs) if (!ks.has(m.key)) { ks.add(m.key); uniq.push(m); }
     return uniq;
@@ -187,6 +192,14 @@
   setInterval(() => post('/heartbeat', { detail: '打开中: ' + (openChatTitle() || '无') }), 30000);
   post('/heartbeat', { detail: '脚本启动' });
   setTimeout(diag, 3000);
+  let diagTries = 0;
+  const diagTimer = setInterval(() => {
+    diagTries++;
+    if (document.querySelector('.message-list-item') || diagTries > 20) {
+      diag(); clearInterval(diagTimer);
+      console.log('[webmon] 诊断已发送，消息样本', !!document.querySelector('.message-list-item'));
+    }
+  }, 5000);
   setTimeout(scan, 2000);
   console.log('[webmon] 已启动，只监控:', ALLOW.join('/'));
 })();
