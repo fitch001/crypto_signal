@@ -1400,4 +1400,14 @@ console.log(JSON.stringify({dif:m.dif[59],hist:m.hist[59],mid:b.mid[59]}));
     print("v4.11 technicalindicators + MACD ok (node)")
 else:
     print("node not found, v4.11 indicator check skipped")
+
+# v4.12: 主图/MACD 副图拖拽分隔条 hooks + 比例钳制
+for _hook12 in ("chart-splitter", "initChartSplitter", "applyChartSplit",
+                "clampMacdRatio", "chart-macd-ratio", "MACD_RATIO_DEFAULT",
+                "dblclick", "pointerdown"):
+    assert _hook12 in _html10, _hook12
+assert "Math.min(0.6,Math.max(0.15" in _html10
+print("v4.12 chart splitter hooks ok")
+assert "--panel:" in _html10 and "backdrop-filter" in _html10
+assert "tabular-nums" in _html10 and "::-webkit-scrollbar" in _html10
 print("ALL SELFTESTS PASSED")
