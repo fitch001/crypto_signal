@@ -77,12 +77,20 @@ table.kv td:first-child{color:#8a94a6;width:150px}
 .card .ops{margin-top:12px;display:flex;gap:8px}
 .empty{color:#8a94a6;padding:36px;text-align:center;border:1px dashed #d9dee6;border-radius:8px;background:#fff}
 /* ===== chart ===== */
-.chart-study{font-size:13px;color:#5b6577;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
-#chart-wrap{background:#131722;border:1px solid #e4e7ed;border-radius:8px;overflow:hidden;position:relative}
-#chart-frame{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;display:block}
+.chart-study{font-size:13px;color:#5b6577;display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+.toolbar .chart-study input{width:auto;padding:0;margin:0}
+#chart-wrap{background:#0f141b;border:1px solid #223041;border-radius:8px;overflow:hidden;position:relative}
+#chart-box{width:100%;height:calc(100vh - 225px);min-height:480px}
+#chart-legend{position:absolute;top:10px;left:12px;z-index:5;font-size:12.5px;line-height:1.75;
+ color:#a9bccd;background:rgba(15,20,27,.72);padding:6px 10px;border-radius:6px;pointer-events:none;max-width:92%}
+#chart-legend b{color:#fff;font-size:13.5px}
+#chart-legend .dot{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
 #chart-hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#d1d4dc;
- font-size:13.5px;line-height:1.8;text-align:center;padding:30px;background:#131722}
+ font-size:13.5px;line-height:1.8;text-align:center;padding:30px;background:rgba(15,20,27,.92);z-index:6}
 #chart-hint.on{display:flex}
+#chart-last-wrap{margin-left:auto;text-align:right}
+#chart-last{font-size:20px;font-weight:700;color:#2ebd85;line-height:1.15}
+#chart-last-src{font-size:12px;color:#7d8fa5}
 .interval-btn.on{background:#1668dc;color:#fff;border-color:#1668dc}
 .toolbar input{width:170px}.toolbar select{width:auto}
 /* ===== settings ===== */
@@ -187,26 +195,29 @@ textarea{min-height:150px;line-height:1.6}
       </div>
       <div id="signal-list"></div>
     </section>
-    <!-- 图表（TradingView） -->
+    <!-- 图表（自建实时：交易所 K 线直连 + 行情流逐秒） -->
     <section class="view" id="view-chart">
       <div class="toolbar">
         <select id="chart-coin" onchange="chartFromSelect()"></select>
         <input id="chart-manual" placeholder="手动输入币种，如 BTC / XAU" onkeydown="if(event.key=='Enter')chartFromManual()">
         <button class="btn ghost small" onclick="chartFromManual()">看图</button>
-        <select id="chart-source" onchange="loadChart()">
-          <option value="币安">币安</option><option value="欧易">欧易</option><option value="Bitget">Bitget</option>
+        <select id="chart-source" onchange="CHART.source=this.value;CHART.signal=null;loadChart()">
+          <option value="币安">币安合约</option><option value="欧易">欧易合约</option><option value="Bitget">Bitget 合约</option>
         </select>
         <span id="chart-intervals"></span>
         <label class="chart-study"><input type="checkbox" id="study-bb" checked onchange="toggleStudy()"> 布林带</label>
         <label class="chart-study"><input type="checkbox" id="study-ema65" checked onchange="toggleStudy()"> EMA65</label>
         <label class="chart-study"><input type="checkbox" id="study-ema144" checked onchange="toggleStudy()"> EMA144</label>
+        <label class="chart-study"><input type="checkbox" id="study-vol" checked onchange="toggleStudy()"> 成交量</label>
         <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
+        <div id="chart-last-wrap"><div id="chart-last">—</div><div id="chart-last-src">现价 · 行情流逐秒实时</div></div>
       </div>
       <div id="chart-wrap">
-        <iframe id="chart-frame" title="TradingView 图表" allowfullscreen></iframe>
-        <div id="chart-hint">TradingView 图表加载中…<br>图表需联网加载 tradingview.com；长时间空白多半是网络/代理未放行该域名，检查代理设置后刷新本页。</div>
+        <div id="chart-box"></div>
+        <div id="chart-legend"></div>
+        <div id="chart-hint"></div>
       </div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">图表由 TradingView 官方 widget 提供（公开嵌入，无需 Key），符号按信号价格来源选对应交易所永续；倍数币币安用 1000x 名，XAU 用币安黄金永续。预设指标：布林带(20/2)、EMA65、EMA144，工具栏可开关。</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量，工具栏可开关；从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画）。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -278,6 +289,7 @@ textarea{min-height:150px;line-height:1.6}
 </div>
 <div id="toast"></div>
 
+<script src="/static/lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
@@ -342,7 +354,7 @@ function card(s){
  <div class="ops">
  <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
  <button class="btn ghost small" onclick="reanalyze('${s.id}')">重新分析</button>
- ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}')">📈 看图</button>`:''}
+ ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}','${s.id}')">📈 看图</button>`:''}
  <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
  </div></div>`;}
 /* ===== 勾选批量管理 ===== */
@@ -587,69 +599,202 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
  if(r.ok){$('models').innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join('');
   $('msg').textContent='连接成功，拉到 '+r.models.length+' 个模型，点模型框下拉选择后保存。';}
  else $('msg').textContent='连接失败：'+(r.error||'');}
-/* ===== TradingView 图表 ===== */
-let CHART={coin:'BTC',source:'币安',interval:'15',inited:false};
-const INTERVALS=[['1','1m'],['5','5m'],['15','15m'],['60','1h'],['240','4h'],['D','1d']];
-/* 预设指标：布林带(20/2) + EMA65 + EMA144，勾选状态记 localStorage */
-const STUDY_DEFS=[['bb','BB@tv-basicstudies',null],
- ['ema65','MAExp@tv-basicstudies',{length:65}],
- ['ema144','MAExp@tv-basicstudies',{length:144}]];
+/* ===== 自建实时图表（lightweight-charts 本地库 + 交易所 K 线直连） ===== */
+let CHART={coin:'BTC',source:'币安',interval:'15m',inited:false,chart:null,
+ series:{},candles:[],signal:null,lines:[],loading:false,lastLoad:0,symbol:''};
+const INTERVALS=[['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1d','1d']];
+const INTERVAL_SECS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
+/* 指标开关：布林带(20/2)+EMA65+EMA144+成交量，默认全开，记 localStorage */
+const STUDY_KEYS=['bb','ema65','ema144','vol'];
 function studyState(){try{return JSON.parse(localStorage.getItem('chart-studies')||'{}');}catch(e){return{};}}
-function buildStudies(){const st=studyState();const out=[];
- STUDY_DEFS.forEach(([key,id,inputs])=>{if(st[key]!==false)
-  out.push(inputs?{id,inputs}:{id});});
- return out;}
 function renderStudies(){const st=studyState();
- STUDY_DEFS.forEach(([key])=>{const el=$('study-'+key);if(el)el.checked=st[key]!==false;});}
+ STUDY_KEYS.forEach(key=>{const el=$('study-'+key);if(el)el.checked=st[key]!==false;});}
 function toggleStudy(){const st={};
- STUDY_DEFS.forEach(([key])=>{const el=$('study-'+key);st[key]=el?el.checked:true;});
+ STUDY_KEYS.forEach(key=>{const el=$('study-'+key);st[key]=el?el.checked:true;});
  try{localStorage.setItem('chart-studies',JSON.stringify(st));}catch(e){}
- loadChart();}
-function chartCoins(){ /* 看板币种去重，带价格来源 */
- const seen=new Map();
- SIGNALS.forEach(s=>{if(s.coin&&!seen.has(s.coin))seen.set(s.coin,s.price_source||'币安');});
- return [...seen.entries()];}
+ applyStudyVisibility();}
+function applyStudyVisibility(){const st=studyState();const S=CHART.series;
+ const vis=(arr,on)=>(arr||[]).forEach(s=>s.applyOptions({visible:on}));
+ vis(S.bb,st.bb!==false);vis([S.ema65],st.ema65!==false);
+ vis([S.ema144],st.ema144!==false);vis([S.vol],st.vol!==false);
+ renderLegend();}
+/* INDICATORS-BEGIN 纯函数（自测用 node 抽取验算） */
+function emaValues(closes,n){const k=2/(n+1);const out=[];let e=null;
+ closes.forEach((c,i)=>{e=(e==null)?c:c*k+e*(1-k);out.push(e);});return out;}
+function bollingerValues(closes,n,mult){n=n||20;mult=mult||2;
+ const up=[],mid=[],lo=[];
+ for(let i=0;i<closes.length;i++){
+  if(i<n-1){up.push(null);mid.push(null);lo.push(null);continue;}
+  const w=closes.slice(i-n+1,i+1);
+  const m=w.reduce((a,b)=>a+b,0)/n;
+  const sd=Math.sqrt(w.reduce((a,b)=>a+(b-m)*(b-m),0)/n);
+  mid.push(m);up.push(m+mult*sd);lo.push(m-mult*sd);}
+ return{up,mid,lo};}
+/* INDICATORS-END */
+function fmtPrice(v){if(v==null||!isFinite(v))return'—';
+ const a=Math.abs(v);
+ if(a>=1000)return v.toFixed(1);if(a>=10)return v.toFixed(2);
+ if(a>=0.1)return v.toFixed(4);return v.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');}
+function chartCoins(){ /* 前两项固定 BTC/ETH，其后看板币种去重（带价格来源） */
+ const board=new Map();
+ SIGNALS.forEach(s=>{if(s.coin&&!board.has(s.coin))board.set(s.coin,s.price_source||'币安');});
+ const out=[['BTC',board.get('BTC')||'币安'],['ETH',board.get('ETH')||'币安']];
+ board.forEach((src,coin)=>{if(coin!='BTC'&&coin!='ETH')out.push([coin,src]);});
+ return out;}
 function renderChartOptions(){
- const sel=$('chart-coin');const cur=sel.value;
- const coins=chartCoins();
- sel.innerHTML=coins.length?coins.map(([c,src])=>
-  `<option value="${esc(c)}|${esc(src)}">${esc(c)}（${esc(src)}）</option>`).join('')
-  :'<option value="BTC|币安">BTC（币安）</option>';
- if([...sel.options].some(o=>o.value==cur))sel.value=cur;
- else if(coins.length&&!CHART.inited){CHART.coin=coins[0][0];CHART.source=coins[0][1];
-  sel.value=coins[0][0]+'|'+coins[0][1];}}
+ const sel=$('chart-coin');const coins=chartCoins();
+ if(!coins.some(([c])=>c==CHART.coin))coins.push([CHART.coin,CHART.source]);
+ sel.innerHTML=coins.map(([c,src])=>
+  `<option value="${esc(c)}|${esc(src)}">${esc(c)}（${esc(src)}）</option>`).join('');
+ const want=CHART.coin+'|'+CHART.source;
+ sel.value=[...sel.options].some(o=>o.value==want)?want:coins[0][0]+'|'+coins[0][1];}
 function renderIntervals(){
  $('chart-intervals').innerHTML=INTERVALS.map(([v,l])=>
   `<button class="btn ghost small interval-btn${CHART.interval==v?' on':''}" onclick="setInterval2('${v}')">${l}</button>`).join(' ');}
 function setInterval2(v){CHART.interval=v;renderIntervals();loadChart();}
-async function loadChart(){
+function ensureChart(){
+ if(CHART.chart)return true;
+ if(typeof LightweightCharts=='undefined'){
+  chartHint('图表库没加载出来（static/lightweight-charts.js）。<br>确认程序文件完整后刷新本页。',true);
+  return false;}
+ const box=$('chart-box');
+ const chart=LightweightCharts.createChart(box,{
+  layout:{background:{color:'#0f141b'},textColor:'#93a4b8',fontSize:12},
+  grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
+  rightPriceScale:{borderColor:'#223041'},
+  timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
+  crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+ const cs=chart.addCandlestickSeries({upColor:'#2ebd85',downColor:'#f6465d',
+  wickUpColor:'#2ebd85',wickDownColor:'#f6465d',borderVisible:false});
+ const vol=chart.addHistogramSeries({priceScaleId:'vol',
+  priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
+ vol.priceScale().applyOptions({scaleMargins:{top:0.84,bottom:0}});
+ const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
+  crosshairMarkerVisible:false};
+ const bb=[chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.75)'}),
+  chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.45)',
+   lineStyle:LightweightCharts.LineStyle.Dashed}),
+  chart.addLineSeries({...lineOpt,color:'rgba(120,160,255,.75)'})];
+ const ema65=chart.addLineSeries({...lineOpt,color:'#f0b90b',lineWidth:2});
+ const ema144=chart.addLineSeries({...lineOpt,color:'#b07fe8',lineWidth:2});
+ CHART.chart=chart;CHART.series={cs,vol,bb,ema65,ema144};
+ new ResizeObserver(()=>{const r=box.getBoundingClientRect();
+  if(r.width>0&&r.height>0)chart.resize(r.width,r.height);}).observe(box);
+ applyStudyVisibility();
+ return true;}
+function chartHint(html,showRetry){
+ const hint=$('chart-hint');
+ if(!html){hint.classList.remove('on');hint.innerHTML='';return;}
+ hint.innerHTML='<div>'+html+(showRetry?
+  '<br><button class="btn small" style="margin-top:12px" onclick="loadChart()">重试</button>':'')+'</div>';
+ hint.classList.add('on');}
+function setSeriesData(){
+ const S=CHART.series,cd=CHART.candles;
+ S.cs.setData(cd);
+ S.vol.setData(cd.map(c=>({time:c.time,value:c.volume||0,
+  color:c.close>=c.open?'rgba(46,189,133,.45)':'rgba(246,70,93,.45)'})));
+ const closes=cd.map(c=>c.close);
+ const B=bollingerValues(closes,20,2);
+ const pts=arr=>cd.map((c,i)=>arr[i]==null?null:{time:c.time,value:arr[i]})
+  .filter(Boolean);
+ S.bb[0].setData(pts(B.up));S.bb[1].setData(pts(B.mid));S.bb[2].setData(pts(B.lo));
+ S.ema65.setData(pts(emaValues(closes,65)));
+ S.ema144.setData(pts(emaValues(closes,144)));
+ CHART._ind={B,e65:emaValues(closes,65),e144:emaValues(closes,144)};
+ renderLegend();}
+function renderLegend(){
+ const el=$('chart-legend');if(!el)return;
+ const cd=CHART.candles,ind=CHART._ind,st=studyState();
+ if(!cd.length||!ind){el.innerHTML='';return;}
+ const last=cd[cd.length-1],i=cd.length-1;
+ let html=`<b>${esc(CHART.coin)}/USDT 永续 · ${CHART.interval} · ${esc(CHART.source)}</b>`+
+  `　开 ${fmtPrice(last.open)} 高 ${fmtPrice(last.high)} 低 ${fmtPrice(last.low)} 收 ${fmtPrice(last.close)}<br>`;
+ if(st.bb!==false&&ind.B.mid[i]!=null)
+  html+=`<span class="dot" style="background:#78a0ff"></span>布林带(20,2) 上 ${fmtPrice(ind.B.up[i])} 中 ${fmtPrice(ind.B.mid[i])} 下 ${fmtPrice(ind.B.lo[i])}　`;
+ if(st.ema65!==false)
+  html+=`<span class="dot" style="background:#f0b90b"></span>EMA65 ${fmtPrice(ind.e65[i])}　`;
+ if(st.ema144!==false)
+  html+=`<span class="dot" style="background:#b07fe8"></span>EMA144 ${fmtPrice(ind.e144[i])}`;
+ el.innerHTML=html;
+ const lp=$('chart-last');
+ if(lp){lp.textContent=fmtPrice(last.close);
+  lp.style.color=last.close>=last.open?'#2ebd85':'#f6465d';}
+ const ls=$('chart-last-src');
+ if(ls)ls.textContent=CHART.source+'现价 · 行情流逐秒实时';}
+function drawSignalLines(){
+ const cs=CHART.series.cs;if(!cs)return;
+ CHART.lines.forEach(l=>{try{cs.removePriceLine(l);}catch(e){}});
+ CHART.lines=[];
+ const s=CHART.signal;if(!s)return;
+ const add=(price,color,title)=>{if(price==null||!isFinite(price))return;
+  CHART.lines.push(cs.createPriceLine({price:+price,color,lineWidth:1,
+   lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,
+   title:title+' '+fmtPrice(+price)}));};
+ (s.entry||[]).forEach((p,i)=>add(p,'#4da3ff','入场'+(s.entry.length>1?(i+1):'')));
+ add(s.sl,'#f6465d','止损');
+ (s.tp||[]).slice(0,5).forEach((p,i)=>add(p,'#2ebd85','止盈'+(s.tp.length>1?(i+1):'')));}
+async function loadChart(silent){
+ if(!ensureChart()||CHART.loading)return;
+ CHART.loading=true;
  $('chart-source').value=CHART.source;
- let symbol='BINANCE:'+CHART.coin+'USDT.P';
- try{const r=await(await fetch('/api/chart-symbol?coin='+encodeURIComponent(CHART.coin)
-   +'&source='+encodeURIComponent(CHART.source))).json();
-  if(r.symbol)symbol=r.symbol;}catch(e){}
- $('chart-symbol').textContent=symbol;
- const params=new URLSearchParams({symbol,interval:CHART.interval,theme:'dark',
-  style:'1',locale:'zh_CN',timezone:'Asia/Shanghai',hidesidetoolbar:'0',
-  symboledit:'1',saveimage:'0',allow_symbol_change:'1'});
- const studies=buildStudies();
- if(studies.length)params.set('studies',JSON.stringify(studies));
- const frame=$('chart-frame'),hint=$('chart-hint');
- hint.classList.add('on');
- frame.onload=()=>hint.classList.remove('on');
- clearTimeout(frame._t);
- frame._t=setTimeout(()=>{if(hint.classList.contains('on'))
-  hint.innerHTML='TradingView 图表还没加载出来。<br>图表需联网加载 tradingview.com；代理环境下若该域名未放行会一直空白，检查代理/网络后重新点「图表」页或换周期重试。';},8000);
- frame.src='https://www.tradingview.com/widgetembed/?'+params.toString();}
+ if(!silent)chartHint('K 线加载中…（直连'+esc(CHART.source)+'合约接口）',false);
+ /* 行情流额外订阅图表币种，tick 逐秒更新当前 K 线 */
+ fetch('/api/chart-watch',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({coin:CHART.coin,source:CHART.source})}).catch(()=>{});
+ try{
+  const r=await fetch('/api/klines?coin='+encodeURIComponent(CHART.coin)
+   +'&source='+encodeURIComponent(CHART.source)
+   +'&interval='+encodeURIComponent(CHART.interval));
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.candles||!d.candles.length)
+   throw new Error(d.error||('HTTP '+r.status));
+  const keepRange=silent&&CHART.chart?
+   CHART.chart.timeScale().getVisibleLogicalRange():null;
+  CHART.candles=d.candles;CHART.symbol=d.symbol||'';
+  $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
+  setSeriesData();drawSignalLines();applyStudyVisibility();
+  if(keepRange)CHART.chart.timeScale().setVisibleLogicalRange(keepRange);
+  else CHART.chart.timeScale().setVisibleLogicalRange(
+   {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
+  CHART.lastLoad=Date.now();
+  chartHint('',false);
+ }catch(e){
+  if(!silent)chartHint('图表数据没拉到：'+esc(e.message||e)+
+   '<br>检查网络/代理是否放行'+esc(CHART.source)+'域名，或换一家交易所重试。',true);
+ }
+ CHART.loading=false;}
+function onChartTick(source,ticks){
+ /* 行情流 tick 逐秒更新当前 K 线（新周期自动开新根） */
+ if(VIEW!='chart'||!CHART.chart||!CHART.candles.length)return;
+ if(source!=CHART.source||!ticks||ticks[CHART.coin]==null)return;
+ const price=+ticks[CHART.coin];if(!isFinite(price)||price<=0)return;
+ const secs=INTERVAL_SECS[CHART.interval]||900;
+ const bucket=Math.floor(Date.now()/1000/secs)*secs;
+ let last=CHART.candles[CHART.candles.length-1];
+ if(bucket>last.time){
+  last={time:bucket,open:last.close,high:price,low:price,close:price,volume:0};
+  CHART.candles.push(last);
+  if(CHART.candles.length>800)CHART.candles.shift();
+ }else{
+  last.close=price;last.high=Math.max(last.high,price);
+  last.low=Math.min(last.low,price);}
+ setSeriesData();}
 function initChart(){renderChartOptions();renderIntervals();renderStudies();
- if(!CHART.inited){CHART.inited=true;loadChart();}}
+ if(!CHART.inited){CHART.inited=true;loadChart();}
+ else if(Date.now()-CHART.lastLoad>60000)loadChart(true);}
 function chartFromSelect(){const[coin,source]=$('chart-coin').value.split('|');
- CHART.coin=coin;CHART.source=source||'币安';loadChart();}
+ CHART.coin=coin;CHART.source=source||'币安';CHART.signal=null;loadChart();}
 function chartFromManual(){const v=$('chart-manual').value.trim().toUpperCase();
- if(!v)return;CHART.coin=v.replace(/[/-]USDT$/,'').replace(/USDT$/,'');loadChart();}
-function openChart(coin,source){CHART.coin=coin;CHART.source=source||'币安';
- CHART.inited=true;show('chart');renderChartOptions();renderIntervals();renderStudies();loadChart();}
-
+ if(!v)return;CHART.coin=v.replace(/[/-]USDT$/,'').replace(/USDT$/,'');
+ CHART.signal=null;renderChartOptions();loadChart();}
+function openChart(coin,source,id){
+ CHART.coin=coin;CHART.source=source||'币安';
+ CHART.signal=id?(SIGNALS.find(s=>s.id==id)||null):null;
+ CHART.inited=true;show('chart');
+ renderChartOptions();renderIntervals();renderStudies();loadChart();}
+/* 图表页停留期间每分钟静默对账一次 K 线（补成交量/纠偏），不打扰缩放 */
+setInterval(()=>{if(VIEW=='chart'&&CHART.inited
+ &&Date.now()-CHART.lastLoad>60000)loadChart(true);},20000);
 refresh();setInterval(refresh,30000);
 /* ===== 行情流逐秒价格（节流渲染：每秒最多刷一次 DOM） ===== */
 let PRICE_QUEUE={},PRICE_TIMER=null,PRICE_REMOVED=false;
@@ -674,6 +819,7 @@ function applyPrices(){
  if(PRICE_REMOVED){PRICE_REMOVED=false;refresh();}}
 function onPrices(e){
  try{const d=JSON.parse(e.data);
+  if(d.ticks)onChartTick(d.source,d.ticks);
   (d.updates||[]).forEach(u=>PRICE_QUEUE[u.id]=u);
   if(d.removed&&d.removed.length)PRICE_REMOVED=true;
   if(!PRICE_TIMER)PRICE_TIMER=setTimeout(applyPrices,1000);

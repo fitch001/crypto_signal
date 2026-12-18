@@ -932,18 +932,88 @@ with tempfile.TemporaryDirectory() as td:
     assert stats["total_bytes"] <= 6000, stats
 print("log cleanup ok")
 
-# 13) TradingView 符号映射：按价格来源选永续，倍数币/TradFi 合理映射
-assert chart.tv_symbol("BTC", "币安") == "BINANCE:BTCUSDT.P"
-assert chart.tv_symbol("ETH", "欧易") == "OKX:ETHUSDT.P"
-assert chart.tv_symbol("SOL", "Bitget") == "BITGET:SOLUSDT.P"
-assert chart.tv_symbol("PEPE", "币安") == "BINANCE:1000PEPEUSDT.P"
-assert chart.tv_symbol("PEPE", "欧易") == "OKX:PEPEUSDT.P"
-assert chart.tv_symbol("1000PEPE", "币安") == "BINANCE:1000PEPEUSDT.P"
-assert chart.tv_symbol("1000PEPE", "Bitget") == "BITGET:PEPEUSDT.P"
-assert chart.tv_symbol("XAU", "币安") == "BINANCE:XAUUSDT.P"
-assert chart.tv_symbol("xau/usdt", "欧易") == "OKX:XAUUSDT.P"
-assert chart.tv_symbol("", "币安") == "BINANCE:BTCUSDT.P"
-print("chart symbol ok")
+# 13) 自建图表 K 线：三家格式解析 + 命名映射 + 错误分类（mock 接口）
+assert chart.normalize_coin("btc/usdt") == "BTC"
+assert chart.normalize_coin("1000PEPE") == "PEPE"
+assert chart.normalize_coin("") == "BTC"
+_bn_rows = [[1700000000000, "46000", "46100", "45900", "46050", "12.5", 0],
+            [1700000900000, "46050", "46200", "46000", "46150", "9", 0]]
+assert chart.parse_binance_klines(_bn_rows)[0] == {
+    "time": 1700000000, "open": 46000.0, "high": 46100.0,
+    "low": 45900.0, "close": 46050.0, "volume": 12.5}
+# 欧易降序返回 -> 解析后升序
+_okx_rows = [["1700000900000", "46050", "46200", "46000", "46150", "9", "0", "0", "0"],
+             ["1700000000000", "46000", "46100", "45900", "46050", "12.5", "0", "0", "1"]]
+assert [c["time"] for c in chart.parse_okx_candles(_okx_rows)] == \
+    [1700000000, 1700000900]
+_bg_rows = [["1700000000000", "46000", "46100", "45900", "46050", "12.5", "0"]]
+assert chart.parse_bitget_candles(_bg_rows)[0]["close"] == 46050.0
+# 倍数币除回信号计价
+assert chart.parse_binance_klines(
+    [[1700000000000, "12", "13", "11", "12.5", "100", 0]], divisor=1000
+)[0]["close"] == 0.0125
+
+_kcalls = []
+def _kline_handler(request):
+    host, q = request.url.host, dict(request.url.params)
+    _kcalls.append((host, q))
+    if host == "fapi.binance.com":
+        if q["symbol"] == "BTCUSDT":
+            assert q["interval"] == "15m" and q["limit"] == "500"
+            return _httpx.Response(200, json=_bn_rows)
+        if q["symbol"] == "1000PEPEUSDT":
+            return _httpx.Response(200, json=[
+                [1700000000000, "12", "13", "11", "12.5", "100", 0]])
+        return _httpx.Response(400, json={"code": -1121})
+    if host == "www.okx.com":
+        if q["instId"] == "ETH-USDT-SWAP":
+            assert q["bar"] == "1H" and q["limit"] == "300"
+            return _httpx.Response(200, json={"code": "0", "data": _okx_rows})
+        return _httpx.Response(200, json={"code": "51001", "data": []})
+    if q["symbol"] == "SOLUSDT":
+        assert q["granularity"] == "4H" and q["productType"] == "USDT-FUTURES"
+        return _httpx.Response(200, json={"code": "00000", "data": _bg_rows})
+    return _httpx.Response(200, json={"code": "40034", "data": []})
+
+_ktransport = _httpx.MockTransport(_kline_handler)
+_got = asyncio.run(chart.fetch_klines("BTC", "币安", "15m",
+                                      transport=_ktransport))
+assert _got["symbol"] == "BTCUSDT" and len(_got["candles"]) == 2, _got
+_got = asyncio.run(chart.fetch_klines("PEPE", "币安", "15m",
+                                      transport=_ktransport))
+assert _got["symbol"] == "1000PEPEUSDT"
+assert _got["candles"][0]["close"] == 0.0125, _got
+_got = asyncio.run(chart.fetch_klines("ETH", "欧易", "1h",
+                                      transport=_ktransport))
+assert _got["symbol"] == "ETH-USDT-SWAP" and _got["candles"][0]["time"] == 1700000000
+_got = asyncio.run(chart.fetch_klines("SOL", "Bitget", "4h",
+                                      transport=_ktransport))
+assert _got["symbol"] == "SOLUSDT" and _got["candles"][0]["close"] == 46050.0
+# 指定交易所没有该合约 -> ChartError 明说，不擅自换家
+try:
+    asyncio.run(chart.fetch_klines("NOPE", "欧易", "15m",
+                                   transport=_ktransport))
+    raise AssertionError("should raise ChartError")
+except chart.ChartError as e:
+    assert "欧易没有 NOPE" in str(e), e
+# 网络失败 -> 请求失败提示（与没有合约区分）
+def _boom(request):
+    raise _httpx.ConnectError("boom", request=request)
+try:
+    asyncio.run(chart.fetch_klines(
+        "BTC", "币安", "15m", transport=_httpx.MockTransport(_boom)))
+    raise AssertionError("should raise ChartError")
+except chart.ChartError as e:
+    assert "请求失败" in str(e), e
+print("chart klines ok")
+
+# 图表币种行情订阅：watch 币种进对应家 desired 集，别家不订
+state.set_chart_watch("ETH", "欧易")
+assert "ETH-USDT-SWAP" in feed.desired_map([], "欧易", include_watch=True)
+assert "ETH-USDT-SWAP" not in feed.desired_map([], "欧易")
+assert "ETHUSDT" not in feed.desired_map([], "币安", include_watch=True)
+state.set_chart_watch(None)
+print("chart watch ok")
 
 # 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
@@ -972,20 +1042,58 @@ assert "data-source-for" in html and "price_source" in html
 # three-venue feed status: pill marks + per-venue overview rows
 assert "vmark" in html and "STATUS.feeds" in html
 assert "行情流" in html and "走 20 秒轮询兜底" in html
-# chart page hooks: sidebar tab, widget embed, coin select, intervals, card button
+# chart page hooks: self-built chart, local lib, no TradingView embed
 assert 'data-view="chart"' in html and "view-chart" in html and "图表" in html
-assert "tradingview.com/widgetembed" in html and "chart-frame" in html
+assert "tradingview.com/widgetembed" not in html and "chart-frame" not in html
+assert "/static/lightweight-charts.js" in html and "LightweightCharts" in html
 assert "chart-coin" in html and "chart-manual" in html and "chart-source" in html
 assert "INTERVALS" in html and "setInterval2" in html and "loadChart" in html
-assert "openChart" in html and "看图" in html and "/api/chart-symbol" in html
-assert "chart-hint" in html and "tradingview.com" in html
+assert "openChart" in html and "看图" in html and "/api/klines" in html
+assert "/api/chart-watch" in html and "onChartTick" in html
+assert "chart-hint" in html and "重试" in html and "chart-legend" in html
+assert "drawSignalLines" in html and "createPriceLine" in html
 assert "log_retention_days" in html and "日志保留天数" in html
-# preset studies: Bollinger Bands + EMA65 + EMA144 toggles persisted locally
-for hook in ("study-bb", "study-ema65", "study-ema144", "toggleStudy",
-             "buildStudies", "chart-studies", "BB@tv-basicstudies",
-             "MAExp@tv-basicstudies", "length:65", "length:144",
-             "params.set('studies'"):
+# preset studies: Bollinger Bands + EMA65 + EMA144 + volume toggles persisted
+for hook in ("study-bb", "study-ema65", "study-ema144", "study-vol",
+             "toggleStudy", "chart-studies", "emaValues", "bollingerValues",
+             "applyStudyVisibility"):
     assert hook in html, hook
 print("chart studies hooks ok")
+
+# 指标计算 + 币种下拉顺序：node 抽取前端纯函数验算（无 node 则跳过）
+import shutil, subprocess, tempfile
+_node = shutil.which("node")
+if _node:
+    _ind = html.split("INDICATORS-BEGIN")[1].split("INDICATORS-END")[0]
+    _ind = _ind.split("*/", 1)[1].rsplit("/*", 1)[0]
+    _coins_fn = html.split("function chartCoins()")[1].split(
+        "function renderChartOptions")[0]
+    _js = _ind + "\nconst SIGNALS=[{coin:'XAU',price_source:'欧易'}," \
+        "{coin:'BTC',price_source:'Bitget'},{coin:'XAU',price_source:'币安'}];\n" \
+        "function chartCoins()" + _coins_fn + """
+const closes=Array.from({length:30},(_,i)=>i+1);
+const ema=emaValues(closes,3);
+console.log(JSON.stringify({emaLast:ema[29],emaFirst:ema[0],
+ bb:bollingerValues(closes,20,2).mid[29],
+ bbUp:bollingerValues(closes,20,2).up[29],
+ bbNull:bollingerValues(closes,20,2).mid[18],coins:chartCoins()}));
+"""
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as _f:
+        _f.write(_js); _path = _f.name
+    _out = subprocess.run([_node, _path], capture_output=True, text=True)
+    assert _out.returncode == 0, _out.stderr
+    _r = json.loads(_out.stdout)
+    # EMA3 on 1..30: seed 1, k=0.5 -> converges to 29 (last close 30, lag 1)
+    assert abs(_r["emaLast"] - 29) < 0.01 and _r["emaFirst"] == 1, _r
+    # BB20 last window 11..30: mean 20.5, sd=sqrt(33.25)=5.766 -> up 32.03
+    assert abs(_r["bb"] - 20.5) < 1e-9, _r
+    assert abs(_r["bbUp"] - (20.5 + 2 * 33.25 ** 0.5)) < 1e-9, _r
+    assert _r["bbNull"] is None, _r
+    # 下拉前两项固定 BTC/ETH（BTC 带看板来源），其后看板币种去重
+    assert _r["coins"] == [["BTC", "Bitget"], ["ETH", "币安"],
+                           ["XAU", "欧易"]], _r
+    print("chart indicators + coin order ok (node)")
+else:
+    print("node not found, indicator JS check skipped")
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

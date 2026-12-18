@@ -36,6 +36,16 @@ status = {
 }
 _subscribers = set()
 
+# 图表页当前币种（行情流额外订阅它，逐秒 tick 推前端更新当前 K 线）
+chart_watch = {"coin": None, "source": "币安"}
+
+
+def set_chart_watch(coin, source="币安"):
+    chart_watch.update(coin=coin or None,
+                       source=source if source in ("币安", "欧易", "Bitget")
+                       else "币安")
+    return dict(chart_watch)
+
 
 def set_status(src, state, detail=""):
     status[src]["state"] = state

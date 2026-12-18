@@ -39,11 +39,16 @@ VENUES = {
 }
 
 
-def desired_map(board=None, source="币安"):
+def desired_map(board=None, source="币安", include_watch=False):
     """{venue_symbol: [(coin, divisor, priority), ...]} for board coins
-    assigned to `source`. Priority 0 = preferred name variant."""
+    assigned to `source`. Priority 0 = preferred name variant.
+    include_watch 时把图表页当前币种也订上（逐秒 tick 更新 K 线）。"""
     if board is None:
         board = db.active_for_pricing()
+    if include_watch and state.chart_watch.get("coin") \
+            and state.chart_watch.get("source") == source:
+        board = list(board) + [{"coin": state.chart_watch["coin"],
+                                "price_source": source}]
     out = {}
     for sig in board:
         coin = sig.get("coin")
@@ -173,7 +178,7 @@ class VenueFeed:
         self.on_prices = on_prices
         self.connect_factory = connect_factory or self._default_connect
         self.desired_provider = desired_provider or (
-            lambda: desired_map(source=source))
+            lambda: desired_map(source=source, include_watch=True))
         self.proxy_provider = proxy_provider or (
             lambda: config.load().get("proxy", ""))
         self.ping_idle = VENUES[source]["ping_idle"] \

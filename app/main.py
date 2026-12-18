@@ -145,8 +145,10 @@ async def on_feed_prices(prices, source="币安"):
         updates.append({"id": sig["id"], "price": price,
                         "dist_pct": dist, "verify": verify,
                         "price_source": source})
-    if updates:
-        state.broadcast("prices", {"updates": updates, "removed": removed})
+    if updates or prices:
+        # ticks: 原始币种价格，图表页用它逐秒更新当前 K 线
+        state.broadcast("prices", {"updates": updates, "removed": removed,
+                                   "source": source, "ticks": prices})
 
 
 async def log_clean_loop():
@@ -218,11 +220,32 @@ async def get_board():
     return {"signals": db.board(), "status": state.status}
 
 
-@app.get("/api/chart-symbol")
-async def chart_symbol(coin: str = "BTC", source: str = "币安"):
-    """TradingView 符号映射（按价格来源选交易所永续）。"""
-    return {"coin": coin, "source": source,
-            "symbol": chart.tv_symbol(coin, source)}
+@app.get("/static/lightweight-charts.js")
+async def chart_lib():
+    """本地打包的图表库（TradingView 开源 lightweight-charts，不走 CDN）。"""
+    return FileResponse(os.path.join(STATIC, "lightweight-charts.js"),
+                        media_type="application/javascript")
+
+
+@app.get("/api/klines")
+async def klines(coin: str = "BTC", source: str = "币安",
+                 interval: str = "15m"):
+    """自建图表历史 K 线：直连对应交易所合约公开接口。"""
+    cfg = config.load()
+    try:
+        return await chart.fetch_klines(coin, source, interval,
+                                        cfg.get("proxy", ""))
+    except chart.ChartError as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
+
+
+@app.post("/api/chart-watch")
+async def chart_watch(request: Request):
+    """图表页当前币种：行情流额外订阅它，tick 逐秒推前端。"""
+    body = await request.json()
+    coin = chart.normalize_coin(body.get("coin") or "")
+    return {"ok": True,
+            "watch": state.set_chart_watch(coin, body.get("source") or "币安")}
 
 
 @app.get("/api/status")
