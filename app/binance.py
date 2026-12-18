@@ -227,6 +227,52 @@ async def fetch_prices_with_source(coins, proxy="", transport=None,
     return out
 
 
+def parse_ticker_price_list(data, coins):
+    """全市场 ticker/price 列表 -> {coin: price(信号口径)}。"""
+    by_sym = {}
+    if isinstance(data, list):
+        for row in data:
+            if isinstance(row, dict) and row.get("symbol"):
+                try:
+                    by_sym[row["symbol"]] = float(row["price"])
+                except (TypeError, ValueError, KeyError):
+                    pass
+    out = {}
+    for coin in coins:
+        for sym, div in candidates(coin).get("币安", []):
+            if sym in by_sym and by_sym[sym] > 0:
+                out[coin] = by_sym[sym] / div
+                break
+    return out
+
+
+async def fetch_binance_prices_fast(coins, proxy="", transport=None):
+    """币安 REST 准实时兜底: 一次拉全市场价 (权重低, 1 秒一轮安全)。
+    -> ({coin: price}, status) status: ok|failed|rate_limited。
+    合约 WS 被代理出口限制时用它每秒刷价, 图表/卡片同受益。"""
+    coins = [c for c in dict.fromkeys(coins) if candidates(c)]
+    if not coins:
+        return {}, "ok"
+    kwargs = {"timeout": 5, "trust_env": False}
+    if proxy:
+        kwargs["proxy"] = proxy
+    if transport is not None:
+        kwargs["transport"] = transport
+    try:
+        async with httpx.AsyncClient(**kwargs) as client:
+            r = await client.get(f"{FAPI}/fapi/v1/ticker/price")
+    except Exception:
+        return {}, "failed"
+    if r.status_code == 429 or r.status_code == 418:
+        return {}, "rate_limited"
+    if r.status_code != 200:
+        return {}, "failed"
+    try:
+        return parse_ticker_price_list(r.json(), coins), "ok"
+    except Exception:
+        return {}, "failed"
+
+
 async def fetch_prices(coins, proxy=""):
     """Return {coin: price_in_signal_terms or None} (source dropped)."""
     got = await fetch_prices_with_source(coins, proxy)

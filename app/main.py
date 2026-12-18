@@ -1,10 +1,11 @@
 """Local signal board: TG + 观潮 -> Binance verify -> LLM analysis -> web board."""
-import asyncio, time, hashlib, json, os
+import asyncio, time, hashlib, json, logging, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from . import binance, chart, config, db, feed, kol, llm, logclean, notify, state, tg
 
+log = logging.getLogger("signal-app.main")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
 
@@ -107,6 +108,53 @@ async def price_loop():
             pass
 
 
+async def binance_fast_loop():
+    """币安 REST 1 秒准实时兜底 (v4.9)。
+
+    用户代理出口对币安合约 WS 数据流受限 (ack 后 0 tick/1008),
+    线路轮换救不了; REST fapi 正常。流无 tick 时币安负责币种
+    (含图表页当前币) 改 1 秒批量轮询全市场价, 经 on_feed_prices
+    广播, 卡片与图表 K 线每秒跳动。流恢复有 tick 后自动停高频
+    轮询。429 退避 30 秒, 失败退避 5 秒, 只记状态变化日志。"""
+    mode = None            # None | "rest" | "stream"
+    while True:
+        try:
+            if feed.binance_stream_alive():
+                if mode != "stream":
+                    mode = "stream"
+                    log.info("币安行情流有 tick，停 REST 1秒轮询")
+                await asyncio.sleep(1)
+                continue
+            board = db.active_for_pricing()
+            coins = {s["coin"] for s in board if s.get("coin")
+                     and (s.get("price_source") or "币安") == "币安"}
+            watch = state.chart_watch
+            if watch.get("coin") and watch.get("source") == "币安":
+                coins.add(watch["coin"])
+            if not coins:
+                await asyncio.sleep(1)
+                continue
+            cfg = config.load()
+            prices, status = await binance.fetch_binance_prices_fast(
+                sorted(coins), cfg.get("proxy", ""))
+            if status == "ok" and prices:
+                if mode != "rest":
+                    mode = "rest"
+                    log.info("币安流无 tick，REST 1秒轮询兜底 %d 币",
+                             len(prices))
+                await on_feed_prices(prices, "币安")
+                await asyncio.sleep(1)
+            elif status == "rate_limited":
+                log.warning("币安 REST 轮询被限流，退避 30 秒")
+                await asyncio.sleep(30)
+            else:
+                await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await asyncio.sleep(5)
+
+
 # 行情流下板确认：同一移除原因持续成立且距首次≥1 秒才下板（刷价已
 # 提速到 200ms，不能再按次数计），避免单笔插针抖动误判；
 # 20 秒 REST 轮询仍作兜底对账。
@@ -176,6 +224,7 @@ async def lifespan(app):
     tasks = [asyncio.create_task(tg.run(on_new)),
              asyncio.create_task(kol.run(on_new)),
              asyncio.create_task(price_loop()),
+             asyncio.create_task(binance_fast_loop()),
              asyncio.create_task(log_clean_loop())]
     # 三家行情流：币安/欧易/Bitget 各一条，币种按来源优先级分配
     tasks += [asyncio.create_task(f.run())

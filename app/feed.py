@@ -2,7 +2,7 @@
 
 All three venues stream latest-trade price, matching the REST
 verification口径 in binance.py:
-  币安  wss://fstream.binance.com/ws        <symbol>@aggTrade, field "p"
+  币安  wss://fstream.binance.com/market/ws        <symbol>@aggTrade, field "p"
         (100ms 逐笔) + <symbol>@miniTicker, field "c" 兜底冷门币
         (合约 miniTicker 官方 2s 一推, 单用它体感几秒一跳)
   欧易  wss://ws.okx.com:8443/ws/v5/public  tickers channel, field "last"
@@ -31,25 +31,36 @@ FLUSH_SECS = 0.2        # price flush to board/frontend at most 5/sec
 WATCH_SECS = 2.0        # desired-symbol re-check interval
 BACKOFF = (1, 2, 5, 10, 30)
 
-BINANCE_URLS = ("wss://fstream.binance.com/ws",
-                "wss://fstream.binancefuture.com/ws")
+BINANCE_URLS = ("wss://fstream.binance.com/market/ws",
+                "wss://fstream.binancefuture.com/market/ws")
 # 币安线路轮换: ack 成功却 0 tick 多半是代理节点对 fstream 数据流
 # 黑洞/地区限制 (握手和订阅都通, 数据不流), 依次换线路试, 哪条
 # 收到 tick 就粘住哪条。proxy=False 表示绕过设置代理直连。
+# v4.9 根因更正 (官方文档核实): 币安 USD-M 合约 WS 已拆
+# /public、/market、/private 三入口, aggTrade/miniTicker 属
+# Market 类, 必须连 /market/ws (combined 为 /market/stream);
+# 旧 /ws、/stream 自 2026-04-23 停推 Market 数据, 但连接与
+# 订阅 ack 照常 —— 正是用户 ack 后 0 tick 的真因, 非代理黑洞。
+# 现货流与 main 的 REST 1 秒轮询保留为次级兜底; 全线路失败
+# 退避 5 分钟再试, 不再轮换锤击触发限流。
 BINANCE_ROUTES = (
     {"name": "fstream.binance.com 经代理",
-     "url": "wss://fstream.binance.com/ws", "proxy": True,
-     "combined": False},
+     "url": "wss://fstream.binance.com/market/ws", "proxy": True,
+     "combined": False, "spot": False},
+    {"name": "币安现货流 stream.binance.com 经代理",
+     "url": "wss://stream.binance.com:9443/ws", "proxy": True,
+     "combined": False, "spot": True},
     {"name": "fstream.binancefuture.com 经代理",
-     "url": "wss://fstream.binancefuture.com/ws", "proxy": True,
-     "combined": False},
+     "url": "wss://fstream.binancefuture.com/market/ws", "proxy": True,
+     "combined": False, "spot": False},
     {"name": "fstream.binance.com 直连",
-     "url": "wss://fstream.binance.com/ws", "proxy": False,
-     "combined": False},
+     "url": "wss://fstream.binance.com/market/ws", "proxy": False,
+     "combined": False, "spot": False},
     {"name": "combined stream 经代理",
-     "url": "wss://fstream.binance.com/stream", "proxy": True,
-     "combined": True},
+     "url": "wss://fstream.binance.com/market/stream", "proxy": True,
+     "combined": True, "spot": False},
 )
+LONG_RETRY_SECS = 300   # 全线路失败一轮后退避再试 (期间 REST 1s 轮询)
 ACK_TIMEOUT = 12.0      # 订阅后无 ack 且无 tick -> 判定假连接, 换线路重连
 TICK_TIMEOUT = 30.0     # 已确认后无 tick (含 ack 后从未有首 tick) -> 换线路
 
@@ -91,6 +102,15 @@ def desired_map(board=None, source="币安", include_watch=False):
     return out
 
 
+def spot_symbol_map(desired):
+    """合约 desired_map -> 现货订阅 map。现货同名符号 (PEPE 现货是
+    PEPEUSDT 非 1000PEPEUSDT, 价格即信号口径 div=1); TradFi 品种
+    (XAU 等) 现货无此符号, 订阅会被拒并隔离, 该币走 REST 轮询。"""
+    coins = {coin for entries in desired.values()
+             for coin, _div, _prio in entries}
+    return {f"{coin}USDT": [(coin, 1, 0)] for coin in sorted(coins)}
+
+
 def streams_for(symbols):
     # aggTrade 逐笔(100ms)为主; miniTicker(2s)双订兜底无成交冷门币
     out = []
@@ -99,7 +119,7 @@ def streams_for(symbols):
     return out
 
 
-def combined_url(symbols, base="wss://fstream.binance.com/stream"):
+def combined_url(symbols, base="wss://fstream.binance.com/market/stream"):
     """combined stream URL: 订阅写进 URL, 绕开 SUBSCRIBE 消息路径。"""
     return base + "?streams=" + "/".join(streams_for(symbols))
 
@@ -272,11 +292,13 @@ def _note_ticks(source, n, tick_times):
         venues[source]["ticks_per_min"] = len(tick_times)
 
 
-def _set_feed(source, state_name, detail="", symbols=0):
+def _set_feed(source, state_name, detail="", symbols=0, mode=None):
     feeds = state.status.setdefault("feeds", {})
     prev = feeds.get(source) or {}
     feeds[source] = {"state": state_name, "detail": detail,
                      "symbols": symbols,
+                     "mode": mode if mode is not None
+                             else prev.get("mode", ""),
                      "connected": state_name == "已连接",
                      "last_tick_at": prev.get("last_tick_at"),
                      "ticks_per_min": prev.get("ticks_per_min", 0)}
@@ -298,6 +320,14 @@ def _set_feed(source, state_name, detail="", symbols=0):
             for src in VENUES if src in feeds),
         "venues": {src: dict(feeds[src]) for src in VENUES if src in feeds},
     }
+
+
+def binance_stream_alive(max_age=10):
+    """币安流 (合约或现货) 近期真有 tick; main 的 REST 1 秒轮询
+    据此决定是否兜底 (流活着就不高频轮询)。"""
+    st = (state.status.get("feeds") or {}).get("币安") or {}
+    return bool(st.get("connected") and st.get("last_tick_at")
+                and time.time() - st["last_tick_at"] <= max_age)
 
 
 class VenueFeed:
@@ -336,6 +366,8 @@ class VenueFeed:
         self._bad_symbols = set()   # 订阅被拒的币种 (隔离, 不连累其他)
         self._session_start = 0.0
         self._last_tick_mono = 0.0
+        self._route_failures = 0    # 连续无 tick 失败线路数 (全失败退避)
+        self._ack_logged = False    # 每会话只记一次 ack 汇总, 防刷屏
 
     def _route(self):
         return BINANCE_ROUTES[self._route_idx % len(BINANCE_ROUTES)]
@@ -381,15 +413,29 @@ class VenueFeed:
         payload = payload_fn(self.source, symbols, self._msg_id)
         await ws.send(json.dumps(payload))
 
+    def _desired_session(self):
+        """当前会话空间的 desired map (现货线路换现货符号)。"""
+        desired = self.desired_provider()
+        if self.source == "币安" and self._route().get("spot"):
+            return spot_symbol_map(desired)
+        return desired
+
     def _confirm(self, detail=""):
         if not self._confirmed:
             self._confirmed = True
             log.info("%s行情流已确认（订阅 ack/tick）", self.source)
         bad = len(self._bad_symbols & self.subscribed)
         note = f"，{bad} 个币种订阅被拒走轮询" if bad else ""
+        mode = ""
+        if self.source == "币安":
+            mode = "spot" if self._route().get("spot") else "futures"
+            if not detail:
+                detail = ("币安现货流 · 现货价（与合约价细微差）"
+                          if mode == "spot"
+                          else "币安行情流 · 最新价") + note
         _set_feed(self.source, "已连接",
                   detail or f"{self.source}行情流 · 最新价{note}",
-                  len(self.subscribed))
+                  len(self.subscribed), mode=mode)
 
     async def _flush(self, force=False):
         now = time.monotonic()
@@ -407,8 +453,9 @@ class VenueFeed:
         """One connection: subscribe, recv ticks, watch desired diffs,
         heartbeat when idle. Returns when board empties for this venue
         or proxy changes; raises on drop."""
-        self._sym_map = self.desired_provider()
+        self._sym_map = self._desired_session()
         self.subscribed = set(self._sym_map)
+        self._ack_logged = False
         self._last_recv = time.monotonic()
         self._session_start = self._last_recv
         self._last_tick_mono = 0.0
@@ -447,8 +494,10 @@ class VenueFeed:
                         if ctl["kind"] == "ack":
                             if not self._ack_mono:
                                 self._ack_mono = self._last_recv
-                            log.info("%s行情流订阅确认 %s",
-                                     self.source, sorted(syms) or ctl)
+                            if not self._ack_logged:
+                                self._ack_logged = True
+                                log.info("%s行情流订阅确认 %s 等",
+                                         self.source, sorted(syms) or ctl)
                             self._confirm()
                         else:
                             self._bad_symbols |= syms
@@ -494,7 +543,7 @@ class VenueFeed:
                 await self._flush()   # trailing tick even if stream quiet
                 if self.proxy_provider() != proxy:
                     return            # settings proxy changed: reconnect
-                self._sym_map = self.desired_provider()
+                self._sym_map = self._desired_session()
                 want = set(self._sym_map)
                 if not want:
                     return            # no coins for this venue: idle
@@ -576,6 +625,10 @@ class VenueFeed:
             except Exception as e:
                 wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
                 attempt += 1
+                if self.source == "币安" and not self._route_had_tick:
+                    self._route_failures += 1
+                elif self.source == "币安":
+                    self._route_failures = 0
                 if self.source == "币安":
                     # 失败才换下一条线路; 收到过 tick 的线路在 _session
                     # 正常运行期间粘住, 断流后也先重试同线路一轮再轮换
@@ -588,12 +641,31 @@ class VenueFeed:
                         attempt = 0
                         log.warning("币安行情流切换到线路[%d] %s",
                                     self._route_idx, self._route()["name"])
-                _set_feed(self.source, "已断开",
-                          f"{self.source}行情流异常，{wait} 秒后重连"
-                          f"（期间 20 秒轮询兜底）：{str(e)[:100]}",
-                          len(self.subscribed))
-                log.warning("%s行情流断开，%s 秒后重连：%s",
-                            self.source, wait, e)
+                if self.source == "币安" and \
+                        self._route_failures >= len(BINANCE_ROUTES):
+                    # 全线路黑洞一轮: 停锤击, 退避 5 分钟再试;
+                    # 期间 main 的 REST 1 秒轮询兜底刷价
+                    self._route_failures = 0
+                    wait = LONG_RETRY_SECS
+                    _set_feed("币安", "REST轮询",
+                              "币安合约/现货流均受限，REST 1秒轮询中"
+                              "（5分钟后重试行情流）",
+                              len(self.subscribed), mode="rest")
+                    log.warning("币安行情流全线路失败，REST 1秒轮询兜底，"
+                                "%d 秒后重试行情流：%s", wait, e)
+                elif self.source == "币安":
+                    _set_feed("币安", "REST轮询",
+                              f"币安流重试中，REST 1秒轮询兜底"
+                              f"（{wait} 秒后换线路）：{str(e)[:80]}",
+                              len(self.subscribed), mode="rest")
+                    log.warning("币安行情流断开，%s 秒后重连：%s", wait, e)
+                else:
+                    _set_feed(self.source, "已断开",
+                              f"{self.source}行情流异常，{wait} 秒后重连"
+                              f"（期间 20 秒轮询兜底）：{str(e)[:100]}",
+                              len(self.subscribed))
+                    log.warning("%s行情流断开，%s 秒后重连：%s",
+                                self.source, wait, e)
                 await asyncio.sleep(wait)
 
 

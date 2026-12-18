@@ -697,8 +697,9 @@ async def _feed_ack_scenario():
                          proxy_provider=lambda: "")
     task = asyncio.create_task(pf2.run())
     await asyncio.sleep(0.4)
-    assert state.status["feeds"]["币安"]["state"] == "已断开"
-    assert pf2._endpoint_idx == 1, pf2._endpoint_idx   # 已切备用域名
+    assert state.status["feeds"]["币安"]["state"] == "REST轮询"
+    assert state.status["feeds"]["币安"]["mode"] == "rest"
+    assert pf2._endpoint_idx == 1, pf2._endpoint_idx   # 已切下一条线路
     await asyncio.sleep(1.4)                            # backoff 1s 重连
     assert state.status["feeds"]["币安"]["state"] == "已连接"
     task.cancel()
@@ -721,7 +722,7 @@ async def _feed_ack_scenario():
         assert state.status["feeds"]["币安"]["state"] == "连接中", \
             state.status["feeds"]["币安"]
         await asyncio.sleep(2.2)        # watch 循环触发看门狗
-        assert state.status["feeds"]["币安"]["state"] == "已断开"
+        assert state.status["feeds"]["币安"]["state"] == "REST轮询"
         assert pf3._endpoint_idx == 1
         task.cancel()
         try: await task
@@ -734,7 +735,7 @@ print("feed ack/watchdog ok")
 # 10d3) v4.8: ack 后 0 tick 看门狗须触发换线路 (旧判定 _last_tick_mono=0
 # 恒假, 假连接永不重连); 线路粘性; combined URL; 首帧诊断
 assert feed.combined_url({"BTCUSDT", "ETHUSDT"}) == \
-    "wss://fstream.binance.com/stream?streams=" \
+    "wss://fstream.binance.com/market/stream?streams=" \
     "btcusdt@aggTrade/btcusdt@miniTicker/" \
     "ethusdt@aggTrade/ethusdt@miniTicker"
 assert feed.frame_kind('{"e":"aggTrade","s":"BTCUSDT","p":"1"}') == "aggTrade"
@@ -744,8 +745,15 @@ assert feed.frame_kind('{"result":null,"id":1}') == "ack"
 assert feed.frame_kind('{"stream":"btcusdt@aggTrade","data":'
                        '{"e":"aggTrade","s":"BTCUSDT","p":"1"}}') == "aggTrade"
 assert [r["name"] for r in feed.BINANCE_ROUTES] == [
-    "fstream.binance.com 经代理", "fstream.binancefuture.com 经代理",
+    "fstream.binance.com 经代理", "币安现货流 stream.binance.com 经代理",
+    "fstream.binancefuture.com 经代理",
     "fstream.binance.com 直连", "combined stream 经代理"]
+# 合约线路必须走 /market 入口 (旧 /ws 停推 Market 数据只 ack)
+for _r in feed.BINANCE_ROUTES:
+    if not _r.get("spot"):
+        assert "/market/" in _r["url"], _r
+assert feed.BINANCE_ROUTES[1]["spot"] is True
+assert feed.BINANCE_ROUTES[1]["url"] == "wss://stream.binance.com:9443/ws"
 
 async def _feed_ack_no_tick_scenario():
     async def on_prices(prices, source): pass
@@ -771,8 +779,8 @@ async def _feed_ack_no_tick_scenario():
         await asyncio.sleep(0.4)
         assert state.status["feeds"]["币安"]["state"] == "已连接"
         await asyncio.sleep(2.2)   # watch 触发 ack-无tick 看门狗
-        assert pf._route_idx == 1, pf._route_idx   # 已换备用域名线路
-        assert state.status["feeds"]["币安"]["state"] == "已断开"
+        assert pf._route_idx == 1, pf._route_idx   # 已换现货流线路
+        assert state.status["feeds"]["币安"]["state"] == "REST轮询"
         # backoff 后线路1 连接收到 tick; 断开后首败重试同线路 (粘性),
         # 重连成功时 route 仍为 1 且状态已连接
         for _ in range(60):
@@ -1246,4 +1254,63 @@ console.log(JSON.stringify({emaLast:ema[29],emaFirst:ema[0],
 else:
     print("node not found, indicator JS check skipped")
 print("frontend hooks ok")
+
+# 10g) v4.9: 现货流符号映射 / REST 批量解析 / 流-轮询切换判定 / 退避
+_sm9 = feed.spot_symbol_map(feed.desired_map(
+    [{"coin": "BTC"}, {"coin": "PEPE"}, {"coin": "XAU"}]))
+assert _sm9["BTCUSDT"] == [("BTC", 1, 0)]
+assert _sm9["PEPEUSDT"] == [("PEPE", 1, 0)]      # 现货无 1000x 名
+assert "1000PEPEUSDT" not in _sm9
+# 现货 aggTrade 帧解析与合约同格式
+assert feed.parse_ticks("币安",
+    '{"e":"aggTrade","s":"PEPEUSDT","p":"0.01"}', _sm9)["PEPE"][1] == 0.01
+# REST 全市场批量解析: 倍数币除回, 无此币不凑数
+assert binance.parse_ticker_price_list(
+    [{"symbol": "BTCUSDT", "price": "46000"},
+     {"symbol": "1000PEPEUSDT", "price": "12.5"},
+     {"symbol": "ETHUSDT", "price": "3000"}],
+    ["BTC", "PEPE", "XAU"]) == {"BTC": 46000.0, "PEPE": 0.0125}
+def _fast_handler(request):
+    assert request.url.path == "/fapi/v1/ticker/price"
+    assert "symbol" not in dict(request.url.params)   # 一次拉全市场
+    return _httpx.Response(200, json=[
+        {"symbol": "BTCUSDT", "price": "46100"}])
+_prices9, _st9 = asyncio.run(binance.fetch_binance_prices_fast(
+    ["BTC", "XAU"], transport=_httpx.MockTransport(_fast_handler)))
+assert (_prices9, _st9) == ({"BTC": 46100.0}, "ok"), (_prices9, _st9)
+_prices9, _st9 = asyncio.run(binance.fetch_binance_prices_fast(
+    ["BTC"], transport=_httpx.MockTransport(
+        lambda r: _httpx.Response(429, json={}))))
+assert (_prices9, _st9) == ({}, "rate_limited")
+# 流活判定: 有近期 tick 才算活, REST 模式/过期 tick 都触发轮询兜底
+import time as _time9
+state.status["feeds"]["币安"] = {"state": "已连接", "connected": True,
+    "mode": "spot", "last_tick_at": int(_time9.time())}
+assert feed.binance_stream_alive() is True
+state.status["feeds"]["币安"]["last_tick_at"] = int(_time9.time()) - 60
+assert feed.binance_stream_alive() is False
+state.status["feeds"]["币安"] = {"state": "REST轮询", "connected": False,
+    "mode": "rest", "last_tick_at": int(_time9.time())}
+assert feed.binance_stream_alive() is False
+assert feed.LONG_RETRY_SECS == 300
+# 全线路失败一轮后长退避: 失败计数达线路数时状态明示 REST 轮询
+async def _long_retry_scenario():
+    async def on_prices(prices, source): pass
+    async def factory(proxy): raise ConnectionError("blackhole")
+    pf = feed.VenueFeed("币安", on_prices, connect_factory=factory,
+                        desired_provider=lambda: feed.desired_map(
+                            [{"coin": "BTC"}]),
+                        proxy_provider=lambda: "http://127.0.0.1:7890")
+    pf._route_failures = len(feed.BINANCE_ROUTES) - 1
+    task = asyncio.create_task(pf.run())
+    await asyncio.sleep(0.3)
+    st = state.status["feeds"]["币安"]
+    assert st["state"] == "REST轮询" and st["mode"] == "rest", st
+    assert "5分钟后重试" in st["detail"], st
+    assert pf._route_failures == 0       # 已重置, 退避后重新一轮
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+asyncio.run(_long_retry_scenario())
+print("v4.9 spot/rest-fallback ok")
 print("ALL SELFTESTS PASSED")
