@@ -182,6 +182,10 @@ async def recognize(cfg, text, source_name="", kind="channel", timeout=15):
     返回归一化 dict（valid True/False）；接口错误/超时/JSON 解析失败抛异常，
     调用方按无效丢弃并记日志，绝不误上板。"""
     from .config import DEFAULT_RECOGNIZE_PROMPT
+    from .parser import live_position_event, strip_snapshot
+    if live_position_event(text):
+        # 实盘监控只把顶部事件段送识别，快照段不干扰抽取也省 token
+        text = strip_snapshot(text)
     headers = {"Content-Type": "application/json"}
     if cfg.get("llm_api_key"):
         headers["Authorization"] = f"Bearer {cfg['llm_api_key']}"

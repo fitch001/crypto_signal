@@ -6,7 +6,7 @@ import asyncio, logging, os, time
 from urllib.parse import urlparse
 from . import config, db, llm, state
 from .config import DATA
-from .parser import candidate_reason, parse
+from .parser import candidate_reason, live_position_event, parse
 
 log = logging.getLogger("signal-app.tg")
 
@@ -225,6 +225,13 @@ async def _finish(sig, cfg):
         for field in ("coin", "direction", "entry", "sl", "tp"):
             if rec.get(field):
                 sig[field] = rec[field]
+        if live_position_event(sig["raw_text"]) == "开仓":
+            # 实盘开仓字段以确定性解析为准：模型可能误抽快照段的
+            # 开仓均价/其他持仓，顶部事件段的成交均价才是入场
+            det = parse(sig["raw_text"])
+            for field in ("coin", "direction", "entry"):
+                if det.get(field):
+                    sig[field] = det[field]
     sig.pop("_kind", None)
     if db.insert(sig):
         state.diag_inc("inserted")

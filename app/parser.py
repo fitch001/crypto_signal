@@ -57,7 +57,56 @@ NEW_ORDER_RE = re.compile(
     r"新单|新單|新开|新開|再开|再開|反手|重新布局|接下来|接下來|下一单|下一單"
     r"|新布局|新策略|新机会|新機會")
 ENTRY_WITH_NUM = re.compile(
-    r"(?:入场|入場|进场|進場|开仓|開倉)[^0-9]{0,12}[0-9]")
+    r"(?:入场|入場|进场|進場|开仓(?!均价|数量)|開倉(?!均價|數量))[^0-9]{0,12}[0-9]")
+# 实盘持仓监控（【币安｜实盘】XXX 这类机器人播报）：一条消息 = 顶部
+# 事件段（开仓/加仓/减仓/平仓 + 成交均价 + 仓位变化）+「当前全部
+# 持仓」快照段。快照里的开仓均价/标记价格/其他持仓都不是新信号，
+# 绝不能解析上板（旧版正则会把快照开仓均价误当入场价）。
+# 只有「开仓」是可跟的新市价单（入场=顶部成交均价）；加仓是已有
+# 仓位的摊仓动作，没跟原单的人追进去入场逻辑不成立，减仓/平仓/
+# 清仓同理，都不是新开单——确定性过滤，不送大模型（省调用也防
+# 模型把加仓判成新单）。普通带单的「加仓做多」建议没有实盘监控
+# 结构，不受此规则影响，照常走原预筛。
+LIVE_HEADER_RE = re.compile(r"【[^】]*(?:实盘|實盤)[^】]*】")
+SNAPSHOT_RE = re.compile(r"当前全部持仓|當前全部持倉|全部持仓|全部持倉")
+LIVE_EVENT_LINE_RE = re.compile(
+    r"(?m)^[^\w\n]{0,6}(开仓|開倉|加仓|加倉|减仓|減倉|平仓|平倉|清仓|清倉)\s*$")
+LIVE_EVENT_LABEL_RE = re.compile(
+    r"(加仓数量|加倉數量|减仓数量|減倉數量|平仓数量|平倉數量|清仓数量|清倉數量"
+    r"|开仓数量|開倉數量)")
+_EVENT_NORM = {"開倉": "开仓", "加倉": "加仓", "減倉": "减仓",
+               "平倉": "平仓", "清倉": "清仓"}
+
+
+def strip_snapshot(text):
+    """去掉「当前全部持仓」快照段，只留顶部事件段。"""
+    m = SNAPSHOT_RE.search(text or "")
+    return text[:m.start()] if m else (text or "")
+
+
+def live_position_event(text):
+    """实盘监控播报的事件类型：开仓/加仓/减仓/平仓/清仓/快照，
+    不是实盘监控结构返回 None。结构判定：实盘标题，或仓位变化+
+    持仓快照，或成交均价+持仓快照，三者居一。"""
+    if not text:
+        return None
+    head = strip_snapshot(text)
+    has_snapshot = bool(SNAPSHOT_RE.search(text))
+    structured = bool(LIVE_HEADER_RE.search(text)
+                      or (has_snapshot and ("仓位变化" in head
+                                            or "倉位變化" in head
+                                            or "成交均价" in head
+                                            or "成交均價" in head)))
+    if not structured:
+        return None
+    m = LIVE_EVENT_LINE_RE.search(head)
+    if m:
+        return _EVENT_NORM.get(m.group(1), m.group(1))
+    m = LIVE_EVENT_LABEL_RE.search(head)
+    if m:
+        label = _EVENT_NORM.get(m.group(1)[:2], m.group(1)[:2])
+        return label
+    return "快照" if has_snapshot else None
 
 
 def _is_close_broadcast(text):
@@ -103,6 +152,11 @@ def candidate_reason(text: str, kind: str = "channel", pinned: bool = False,
     交流群严格规则保留为预筛（群友闲聊量太大，不逐条送模型）。"""
     if not text or not text.strip():
         return False, "空文本"
+    live_event = live_position_event(text)
+    if live_event == "开仓":
+        return True, ""
+    if live_event:
+        return False, f"实盘{live_event}过滤（非新开仓）"
     if not semantic and _is_close_broadcast(text):
         return False, "平仓播报过滤"
     has_dir = bool(DIR_LONG.search(text) or DIR_SHORT.search(text))
@@ -160,6 +214,10 @@ def _nums(s):
 
 
 def parse(text: str) -> dict:
+    # 实盘监控只解析顶部事件段，快照段（开仓均价/其他持仓）不参与
+    live_event = live_position_event(text)
+    if live_event:
+        text = strip_snapshot(text)
     coin = find_coin(text)
     # Direction: earliest direction word wins when both sides appear
     # (e.g. "止损后手准备46666继续空" style follow-ups, or 多空都提的分析帖
@@ -182,9 +240,13 @@ def parse(text: str) -> dict:
                 return m.group(1)
         return None
 
-    entry = _nums(grab(r"(?:入场价|入場價|进场价|進場價|开仓价|開倉價|挂单价|掛單價)",
-                       r"(?:入场|入場|进场|進場|开仓|開倉)",
-                       r"(?:限价|限價|市价|市價)"))
+    if live_event == "开仓":
+        # 实盘开仓入场 = 顶部成交均价（不是快照里的开仓均价）
+        entry = _nums(grab(r"(?:成交均价|成交均價|成交价|成交價)"))
+    else:
+        entry = _nums(grab(r"(?:入场价|入場價|进场价|進場價|开仓价|開倉價|挂单价|掛單價)",
+                           r"(?:入场|入場|进场|進場|开仓(?!均价|数量)|開倉(?!均價|數量))",
+                           r"(?:限价|限價|市价|市價)"))
     sl_list = _nums(grab(r"(?:止损价|止損價|停损价|停損價)",
                          r"(?:止损|止損|停损|停損|SL|sl)"))
     tp = _nums(grab(r"(?:止盈价|獲利了結價|获利了结价|目标价|目標價)",

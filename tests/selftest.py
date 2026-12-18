@@ -42,6 +42,38 @@ assert is_signal_candidate(
     "ETH 已平仓。接下来 BTC 做多，入场 45000 止损 44000 止盈 47500", "channel")
 assert is_signal_candidate(
     "上单完美止盈，新单来了：SOL 做多 180 止损 175", "channel")
+# 实盘持仓监控：只有开仓是新市价单（入场=顶部成交均价），加仓/减仓/
+# 平仓/快照一律过滤（语义/正则两模式、频道/交流群同规则），快照段的
+# 开仓均价与其它持仓绝不解析。样本为 2026-12-18 发烧好了呢实盘加仓原文节选
+live_add = ("【币安｜实盘】发烧好了呢\n\n📈加仓\n币种：ANTUSDT\n方向：做空🟥\n"
+            "加仓数量：100.000 ANT\n成交均价：141.104017 USDT\n"
+            "仓位变化：1,277.770 → 1,377.770 ANT\n成交时间：12月18日 23:10:52\n\n"
+            "当前全部持仓\n持仓数量：6\n\n币种：ANTUSDT｜10x 全仓\n方向：做空🟥\n"
+            "持仓数量：1,377.770 ANT\n开仓均价：138.11943198 USDT\n标记价格：141.83 USDT\n"
+            "浮动盈亏：-5,112.30930091 USDT\n\n币种：BTCUSDT｜75x 全仓\n方向：做空🟥\n"
+            "开仓均价：45,221.94041405 USDT")
+for kind in ("channel", "group"):
+    for sem in (False, True):
+        ok_l, reason_l = candidate_reason(live_add, kind, semantic=sem)
+        assert not ok_l and "实盘加仓过滤" in reason_l, (kind, sem, reason_l)
+live_open = live_add.replace("📈加仓", "📈开仓").replace(
+    "加仓数量：100.000 ANT", "开仓数量：1,377.770 ANT").replace(
+    "仓位变化：1,277.770 → 1,377.770 ANT", "仓位变化：0 → 1,377.770 ANT")
+for kind in ("channel", "group"):
+    for sem in (False, True):
+        assert candidate_reason(live_open, kind, semantic=sem)[0], (kind, sem)
+pl = parse(live_open)
+assert pl["coin"] == "ANT" and pl["direction"] == "short" \
+    and pl["entry"] == [141.104017], pl   # 成交均价，不是快照开仓均价 138.119
+for ev in ("减仓", "平仓", "清仓"):
+    msg = live_add.replace("📈加仓", f"📉{ev}")
+    assert not candidate_reason(msg, "channel", semantic=True)[0], ev
+    assert not candidate_reason(msg, "channel")[0], ev
+# 无事件行的纯持仓快照播报同样不上板
+live_snap = "【币安｜实盘】某人\n\n当前全部持仓\n币种：BTCUSDT｜10x 全仓\n方向：做多🟩\n开仓均价：45000 USDT"
+assert not candidate_reason(live_snap, "channel", semantic=True)[0]
+# 普通带单的加仓建议（无实盘监控结构）不受影响，照常上板
+assert is_signal_candidate("BTC 46000附近加仓做多 止损45500 止盈47500", "channel")
 # 裸点位标签不是播报：止盈/獲利了結價标签照常通过（繁体样本见下）
 assert is_signal_candidate("BTC 做多 入场45000 止损44000 止盈47500", "channel")
 # 同一句口语单：频道放宽通过，交流群拒
@@ -1471,7 +1503,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.20", state.VERSION
+assert state.VERSION == "4.21", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1850,4 +1882,8 @@ finally:
     config.save = _orig_save
     kol._cookie = ""; kol._last_auto_attempt = 0
 print("v4.20 kol flutter-discovery ok")
+# v4.21: 实盘监控加仓/快照过滤断言在 parser 段（live_add/live_open 样本）
+assert "实盘" in config.DEFAULT_RECOGNIZE_PROMPT
+assert "加仓/减仓/平仓/清仓" in config.DEFAULT_RECOGNIZE_PROMPT
+print("v4.21 live-position event filter ok")
 print("ALL SELFTESTS PASSED")
