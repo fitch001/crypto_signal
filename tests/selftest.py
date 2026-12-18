@@ -731,6 +731,67 @@ async def _feed_ack_scenario():
 asyncio.run(_feed_ack_scenario())
 print("feed ack/watchdog ok")
 
+# 10d3) v4.8: ack 后 0 tick 看门狗须触发换线路 (旧判定 _last_tick_mono=0
+# 恒假, 假连接永不重连); 线路粘性; combined URL; 首帧诊断
+assert feed.combined_url({"BTCUSDT", "ETHUSDT"}) == \
+    "wss://fstream.binance.com/stream?streams=" \
+    "btcusdt@aggTrade/btcusdt@miniTicker/" \
+    "ethusdt@aggTrade/ethusdt@miniTicker"
+assert feed.frame_kind('{"e":"aggTrade","s":"BTCUSDT","p":"1"}') == "aggTrade"
+assert feed.frame_kind('{"e":"24hrMiniTicker","s":"BTCUSDT","c":"1"}') == \
+    "24hrMiniTicker"
+assert feed.frame_kind('{"result":null,"id":1}') == "ack"
+assert feed.frame_kind('{"stream":"btcusdt@aggTrade","data":'
+                       '{"e":"aggTrade","s":"BTCUSDT","p":"1"}}') == "aggTrade"
+assert [r["name"] for r in feed.BINANCE_ROUTES] == [
+    "fstream.binance.com 经代理", "fstream.binancefuture.com 经代理",
+    "fstream.binance.com 直连", "combined stream 经代理"]
+
+async def _feed_ack_no_tick_scenario():
+    async def on_prices(prices, source): pass
+    _old = feed.TICK_TIMEOUT
+    feed.TICK_TIMEOUT = 0.1
+    try:
+        # 线路0: ack 后无 tick -> 看门狗换线路1; 线路1 有 tick -> 粘住
+        ws_ack_only = _FakeWS(['{"result":null,"id":1}'])
+        ws_tick = _FakeWS(['{"result":null,"id":1}',
+                           '{"e":"aggTrade","s":"BTCUSDT","p":"46000"}',
+                           ConnectionError("drop")])
+        ws_tick2 = _FakeWS(['{"result":null,"id":1}',
+                            '{"e":"aggTrade","s":"BTCUSDT","p":"46100"}'])
+        conns = [ws_ack_only, ws_tick, ws_tick2]
+        async def factory(proxy):
+            if conns: return conns.pop(0)
+            raise ConnectionError("down")
+        pf = feed.VenueFeed("币安", on_prices, connect_factory=factory,
+                            desired_provider=lambda: feed.desired_map(
+                                [{"coin": "BTC"}]),
+                            proxy_provider=lambda: "http://127.0.0.1:7890")
+        task = asyncio.create_task(pf.run())
+        await asyncio.sleep(0.4)
+        assert state.status["feeds"]["币安"]["state"] == "已连接"
+        await asyncio.sleep(2.2)   # watch 触发 ack-无tick 看门狗
+        assert pf._route_idx == 1, pf._route_idx   # 已换备用域名线路
+        assert state.status["feeds"]["币安"]["state"] == "已断开"
+        # backoff 后线路1 连接收到 tick; 断开后首败重试同线路 (粘性),
+        # 重连成功时 route 仍为 1 且状态已连接
+        for _ in range(60):
+            await asyncio.sleep(0.2)
+            if pf._route_had_tick and \
+                    state.status["feeds"]["币安"]["state"] == "已连接" and \
+                    pf._route_idx == 1:
+                break
+        assert pf._route_had_tick is True
+        assert pf._route_idx == 1, pf._route_idx
+        assert state.status["feeds"]["币安"]["state"] == "已连接"
+        task.cancel()
+        try: await task
+        except asyncio.CancelledError: pass
+    finally:
+        feed.TICK_TIMEOUT = _old
+asyncio.run(_feed_ack_no_tick_scenario())
+print("feed ack-no-tick route rotation ok")
+
 # 10e) feed price flush: updates board + broadcast; removal needs 2 ticks
 assert db.insert({"id": "tg:feed:1", "source": "tg", "source_name": "测试",
                   "coin": "BTC", "direction": "long", "entry": [45000],

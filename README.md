@@ -123,3 +123,11 @@
   币安在 fstream.binance.com 与 fstream.binancefuture.com 之间轮换域名。
 - 订阅被拒的币种在总览明示并走 20 秒轮询；顶栏显示版本号，
   启动时若旧版进程还在运行会弹窗提醒先托盘退出。
+
+## v4.8 币安 ack 后 0 tick 修复
+- 看门狗修正：订阅 ack 后从未收到首个 tick 时，以 ack 时间为基准，
+  30 秒无首 tick 判定假连接并换线路（旧版此情形永不重连）。
+- 币安线路轮换：fstream.binance.com 经代理 → fstream.binancefuture.com
+  经代理 → fstream.binance.com 直连 → combined stream 经代理；
+  哪条线路收到 tick 就粘住哪条，全部失败才报异常走 20 秒轮询。
+- 日志记录当前线路与每条线路的首帧类型，便于定位代理数据黑洞。

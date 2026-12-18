@@ -33,8 +33,25 @@ BACKOFF = (1, 2, 5, 10, 30)
 
 BINANCE_URLS = ("wss://fstream.binance.com/ws",
                 "wss://fstream.binancefuture.com/ws")
-ACK_TIMEOUT = 12.0      # 订阅后无 ack 且无 tick -> 判定假连接, 换域名重连
-TICK_TIMEOUT = 45.0     # 已确认后长期无 tick (miniTicker 2s 必推) -> 重连
+# 币安线路轮换: ack 成功却 0 tick 多半是代理节点对 fstream 数据流
+# 黑洞/地区限制 (握手和订阅都通, 数据不流), 依次换线路试, 哪条
+# 收到 tick 就粘住哪条。proxy=False 表示绕过设置代理直连。
+BINANCE_ROUTES = (
+    {"name": "fstream.binance.com 经代理",
+     "url": "wss://fstream.binance.com/ws", "proxy": True,
+     "combined": False},
+    {"name": "fstream.binancefuture.com 经代理",
+     "url": "wss://fstream.binancefuture.com/ws", "proxy": True,
+     "combined": False},
+    {"name": "fstream.binance.com 直连",
+     "url": "wss://fstream.binance.com/ws", "proxy": False,
+     "combined": False},
+    {"name": "combined stream 经代理",
+     "url": "wss://fstream.binance.com/stream", "proxy": True,
+     "combined": True},
+)
+ACK_TIMEOUT = 12.0      # 订阅后无 ack 且无 tick -> 判定假连接, 换线路重连
+TICK_TIMEOUT = 30.0     # 已确认后无 tick (含 ack 后从未有首 tick) -> 换线路
 
 VENUES = {
     "币安": {"url": BINANCE_URLS[0], "urls": BINANCE_URLS,
@@ -80,6 +97,32 @@ def streams_for(symbols):
     for s in sorted(symbols):
         out += [f"{s.lower()}@aggTrade", f"{s.lower()}@miniTicker"]
     return out
+
+
+def combined_url(symbols, base="wss://fstream.binance.com/stream"):
+    """combined stream URL: 订阅写进 URL, 绕开 SUBSCRIBE 消息路径。"""
+    return base + "?streams=" + "/".join(streams_for(symbols))
+
+
+def frame_kind(raw):
+    """首帧诊断: 数据帧类型 aggTrade/miniTicker/ack/error/其他。"""
+    if isinstance(raw, (str, bytes)):
+        if raw in ("pong", b"pong"):
+            return "pong"
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            return "非JSON"
+    else:
+        msg = raw
+    if not isinstance(msg, dict):
+        return type(msg).__name__
+    data = msg.get("data") if isinstance(msg.get("data"), dict) else msg
+    if isinstance(msg.get("error"), dict):
+        return "error"
+    if "result" in msg and "id" in msg:
+        return "ack"
+    return data.get("e") or msg.get("stream") or "其他"
 
 
 def _ticks(sym, raw_price, sym_map, out, kind="ticker"):
@@ -284,25 +327,39 @@ class VenueFeed:
         self._sym_map = {}
         self.subscribed = set()
         self._endpoint_idx = 0
+        self._route_idx = 0         # 币安当前线路 (收到 tick 后粘住)
+        self._ack_mono = 0.0        # 首个 ack 时间 (看门狗基准)
+        self._first_frame_logged = False
+        self._route_had_tick = False  # 当前线路收到过 tick 则粘住
         self._confirmed = False     # ack 或首个 tick 后才算已连接
         self._ack_wait = {}         # msg_id -> (kind, {symbols})
         self._bad_symbols = set()   # 订阅被拒的币种 (隔离, 不连累其他)
         self._session_start = 0.0
         self._last_tick_mono = 0.0
 
+    def _route(self):
+        return BINANCE_ROUTES[self._route_idx % len(BINANCE_ROUTES)]
+
     async def _default_connect(self, proxy):
         from websockets.asyncio.client import connect
         kwargs = {"close_timeout": 5}
         if self.source == "币安":
             kwargs.update(ping_interval=20, ping_timeout=20)
-        else:
-            # 欧易/Bitget 用文本 ping 心跳，关掉协议层 ping 防双重保活干扰
-            kwargs.update(ping_interval=None)
-        # websockets>=13: proxy=str URI; 空设置显式传 None 禁用环境
-        # 变量代理 (默认 True 会读 env, 可能把币安绕去失效代理)
+            route = self._route()
+            url = route["url"]
+            if route["combined"]:
+                url = combined_url(set(self.desired_provider()), url)
+            use_proxy = proxy if route["proxy"] else ""
+            # websockets>=13: proxy=str URI; 空显式传 None 禁用环境变量代理
+            kwargs["proxy"] = use_proxy or None
+            log.info("币安行情流连接线路[%d] %s%s", self._route_idx,
+                     route["name"],
+                     "" if route["proxy"] else "（绕过设置代理）")
+            return await connect(url, **kwargs)
+        # 欧易/Bitget 用文本 ping 心跳，关掉协议层 ping 防双重保活干扰
+        kwargs.update(ping_interval=None)
         kwargs["proxy"] = proxy or None
-        urls = VENUES[self.source].get("urls") or (VENUES[self.source]["url"],)
-        url = urls[self._endpoint_idx % len(urls)]
+        url = VENUES[self.source]["url"]
         log.info("%s行情流连接 %s%s", self.source, url,
                  "（经代理）" if proxy else "")
         return await connect(url, **kwargs)
@@ -355,17 +412,32 @@ class VenueFeed:
         self._last_recv = time.monotonic()
         self._session_start = self._last_recv
         self._last_tick_mono = 0.0
+        self._ack_mono = 0.0
+        self._first_frame_logged = False
+        self._route_had_tick = False  # 当前线路收到过 tick 则粘住
         self._confirmed = False
         self._ack_wait = {}
         self._bad_symbols = set()
         _set_feed(self.source, "连接中",
                   f"{self.source}行情流连接/订阅中，等待确认",
                   len(self.subscribed))
-        await self._send(ws, _subscribe_payload, self.subscribed)
+        if self.source == "币安" and self._route()["combined"]:
+            # combined 线路订阅已写进 URL, 不再发 SUBSCRIBE;
+            # 确认靠首个 tick, 无 tick 由看门狗换线路
+            log.info("币安 combined stream 已带订阅 %s",
+                     sorted(self.subscribed))
+        else:
+            await self._send(ws, _subscribe_payload, self.subscribed)
 
         async def recv_loop():
             async for raw in ws:
                 self._last_recv = time.monotonic()
+                if not self._first_frame_logged:
+                    self._first_frame_logged = True
+                    log.info("%s行情流首帧类型 %s%s", self.source,
+                             frame_kind(raw),
+                             f"（线路 {self._route()['name']}）"
+                             if self.source == "币安" else "")
                 ticks = parse_ticks(self.source, raw, self._sym_map)
                 if not ticks:
                     ctl = parse_control_detail(self.source, raw)
@@ -373,6 +445,8 @@ class VenueFeed:
                         kind, syms = self._ack_wait.pop(ctl.get("id"),
                                                          (None, set()))
                         if ctl["kind"] == "ack":
+                            if not self._ack_mono:
+                                self._ack_mono = self._last_recv
                             log.info("%s行情流订阅确认 %s",
                                      self.source, sorted(syms) or ctl)
                             self._confirm()
@@ -393,6 +467,11 @@ class VenueFeed:
                                 " 个币种订阅被拒走轮询")
                 if ticks:
                     self._last_tick_mono = self._last_recv
+                    if not self._route_had_tick:
+                        self._route_had_tick = True
+                        if self.source == "币安":
+                            log.info("币安行情流线路[%d] %s 收到 tick，粘住此线路",
+                                     self._route_idx, self._route()["name"])
                     if not self._confirmed:
                         self._confirm()
                     _note_ticks(self.source, len(ticks), self._tick_times)
@@ -434,10 +513,19 @@ class VenueFeed:
                     raise TimeoutError(
                         f"订阅后 {int(ACK_TIMEOUT)} 秒无确认无 tick"
                         "（假连接/订阅被吞），切换域名重连")
-                if self._confirmed and self._last_tick_mono and \
-                        now - self._last_tick_mono > TICK_TIMEOUT:
-                    raise TimeoutError(
-                        f"{int(TICK_TIMEOUT)} 秒无 tick，判定断流重连")
+                if self._confirmed:
+                    # 基准: 最近 tick, 从未有 tick 时用 ack/会话开始时间。
+                    # 旧判定要求 _last_tick_mono 非 0, ack 后 0 tick 时
+                    # 恒假 -> 假连接永远不重连 (用户 v4.7 实测)。
+                    baseline = self._last_tick_mono or self._ack_mono \
+                        or self._session_start
+                    if now - baseline > TICK_TIMEOUT:
+                        route = f"，切换线路重连（当前 {self._route()['name']}）" \
+                            if self.source == "币安" else "，判定断流重连"
+                        raise TimeoutError(
+                            f"已确认后 {int(TICK_TIMEOUT)} 秒无"
+                            f"{'首个 ' if not self._last_tick_mono else ''}"
+                            f"tick{route}")
 
         async def heartbeat_loop():
             ping_text = VENUES[self.source]["ping_text"]
@@ -479,7 +567,6 @@ class VenueFeed:
             proxy = self.proxy_provider()
             try:
                 ws = await self.connect_factory(proxy)
-                attempt = 0
                 async with ws:
                     await self._session(ws, proxy)
                 # clean exit: venue coins emptied or proxy changed
@@ -489,9 +576,18 @@ class VenueFeed:
             except Exception as e:
                 wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
                 attempt += 1
-                urls = VENUES[self.source].get("urls") or ()
-                if len(urls) > 1:
-                    self._endpoint_idx = (self._endpoint_idx + 1) % len(urls)
+                if self.source == "币安":
+                    # 失败才换下一条线路; 收到过 tick 的线路在 _session
+                    # 正常运行期间粘住, 断流后也先重试同线路一轮再轮换
+                    # 由 attempt 控制: 首败重试同线路, 再败才轮换。
+                    if not self._route_had_tick or attempt >= 2:
+                        self._route_idx = (self._route_idx + 1) \
+                            % len(BINANCE_ROUTES)
+                        self._endpoint_idx = self._route_idx
+                        self._route_had_tick = False
+                        attempt = 0
+                        log.warning("币安行情流切换到线路[%d] %s",
+                                    self._route_idx, self._route()["name"])
                 _set_feed(self.source, "已断开",
                           f"{self.source}行情流异常，{wait} 秒后重连"
                           f"（期间 20 秒轮询兜底）：{str(e)[:100]}",
