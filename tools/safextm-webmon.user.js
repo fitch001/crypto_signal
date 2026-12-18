@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.1.0
+// @version      0.2.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -14,14 +14,14 @@
   const ALLOW = ['钻石VIP', '禁言发单'];
   const DENY = ['交流群'];
   const allowed = t => ALLOW.some(k => t.includes(k)) && !DENY.some(k => t.includes(k));
-  const seen = new Set(JSON.parse(localStorage.getItem('webmon_seen') || '[]'));
-  const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base') || '[]'));
+  const seen = new Set(JSON.parse(localStorage.getItem('webmon_seen_v2') || '[]'));
+  const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base_v2') || '[]'));
   const chatState = {};   // title -> {preview, unread}
   let queue = [], busy = false;
 
   function save() {
-    localStorage.setItem('webmon_seen', JSON.stringify([...seen].slice(-3000)));
-    localStorage.setItem('webmon_base', JSON.stringify([...baselined]));
+    localStorage.setItem('webmon_seen_v2', JSON.stringify([...seen].slice(-3000)));
+    localStorage.setItem('webmon_base_v2', JSON.stringify([...baselined]));
   }
   function post(path, data) {
     return new Promise(res => {
@@ -41,67 +41,52 @@
   }
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
 
-  // ---- 会话列表：以 h3 标题为锚，向上找整行容器 ----
+  // ---- 会话列表（Telegram Web A 结构，2026-12-19 诊断实证） ----
   function chatItems() {
     const out = [];
-    for (const h of document.querySelectorAll('h3')) {
-      const title = clean(h.textContent);
+    for (const item of document.querySelectorAll('a.ListItem-button')) {
+      const h = item.querySelector('h3.fullName');
+      const title = clean(h && h.textContent);
       if (!allowed(title)) continue;
-      let item = h;
-      for (let i = 0; i < 8 && item.parentElement; i++) {
-        const p = item.parentElement;
-        if (p.querySelectorAll('h3').length > 1) break;
-        item = p;
-        if (item.getAttribute('role') === 'button' || item.tagName === 'BUTTON') break;
-      }
-      const text = clean(item.innerText);
-      // 未读徽标：行内独立的纯数字叶子（排除时间里的数字）
-      let unread = 0;
-      for (const el of item.querySelectorAll('*')) {
-        if (el.children.length === 0 && /^\d{1,3}$/.test(clean(el.textContent))) {
-          unread = Math.max(unread, parseInt(el.textContent, 10));
-        }
-      }
-      out.push({ title, item, text, unread });
+      const badge = item.querySelector('.ChatBadge.unread');
+      const unread = badge ? parseInt(clean(badge.textContent), 10) || 0 : 0;
+      const preview = clean((item.querySelector('.last-message') || {}).textContent);
+      const time = clean((item.querySelector('.LastMessageMeta .time') || {}).textContent);
+      out.push({ title, item, text: time + '|' + preview, unread,
+                 peer: item.getAttribute('href') || '' });
     }
     return out;
   }
 
   function openChatTitle() {
     // 消息区顶部标题：取不在会话列表里的白名单 h3（列表在左侧，x 较小）
-    for (const h of document.querySelectorAll('h3')) {
+    for (const h of document.querySelectorAll('h3.fullName')) {
       const t = clean(h.textContent);
-      if (allowed(t) && h.getBoundingClientRect().left > 320) return t;
+      if (allowed(t) && !h.closest('a.ListItem-button')) return t;
     }
     return '';
   }
 
-  // ---- 消息提取：以时间叶子为锚，向上找气泡容器 ----
-  const TIME_RE = /^\d{1,2}:\d{2}\s?(AM|PM)?$/i;
+  // ---- 消息提取（.message-list-item > .Message，诊断实证） ----
   function extractMessages(chat) {
     const msgs = [];
-    const leaves = [...document.querySelectorAll('*')].filter(el =>
-      el.children.length === 0 && TIME_RE.test(clean(el.textContent)) &&
-      el.getBoundingClientRect().left > 320);
-    for (const leaf of leaves) {
-      let bubble = leaf;
-      for (let i = 0; i < 7 && bubble.parentElement; i++) {
-        const p = bubble.parentElement;
-        const times = [...p.querySelectorAll('*')].filter(el =>
-          el.children.length === 0 && TIME_RE.test(clean(el.textContent)));
-        if (times.length > 1) break;
-        bubble = p;
-        if (clean(bubble.innerText).length > clean(leaf.textContent).length + 8) break;
-      }
-      let text = clean(bubble.innerText);
-      text = text.replace(new RegExp(clean(leaf.textContent).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$'), '').trim();
-      text = text.replace(/\n管理员\n?/g, '\n').trim();
+    let lastSender = '';
+    for (const item of document.querySelectorAll('.message-list-item')) {
+      const bubble = item.querySelector('.Message');
+      if (!bubble) continue;
+      const senderEl = bubble.querySelector('.message-title-name');
+      if (senderEl) lastSender = clean(senderEl.textContent);
+      const content = bubble.querySelector('.text-content') || bubble.querySelector('.message-content');
+      if (!content) continue;
+      const clone = content.cloneNode(true);
+      clone.querySelectorAll('.MessageMeta, .message-time').forEach(e => e.remove());
+      let text = clean(clone.innerText || clone.textContent);
       if (!text || text.length < 2) continue;
-      if (/^(昨天|今天|未读消息)$/.test(text)) continue;
-      msgs.push({ key: hash(chat + '|' + clean(leaf.textContent) + '|' + text),
-                  text, time: clean(leaf.textContent) });
+      const time = clean((bubble.querySelector('.message-time') || {}).textContent);
+      const mid = item.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || '';
+      msgs.push({ key: mid ? 'mid' + mid : hash(chat + '|' + time + '|' + text),
+                  sender: lastSender, text, time });
     }
-    // 同一气泡可能被多个时间叶子重复命中，按 key 去重保序
     const uniq = [], ks = new Set();
     for (const m of msgs) if (!ks.has(m.key)) { ks.add(m.key); uniq.push(m); }
     return uniq;
@@ -170,6 +155,8 @@
       topClasses: top,
       chatItemSample: items.length ? items[0].item.outerHTML.slice(0, 3000) : '',
       openChat: openChatTitle(),
+      messageSample: (() => { const m = document.querySelector('.message-list-item');
+        return m ? m.outerHTML.replace(/src="data:[^"]*"/g, 'src="data:..."').slice(0, 3000) : ''; })(),
     });
   }
 
