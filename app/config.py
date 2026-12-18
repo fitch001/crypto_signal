@@ -14,6 +14,21 @@ DEFAULT_PROMPT = """你是一名加密货币合约信号分析员。给你一条
 只输出一个 JSON 对象，不要输出其他文字，格式：
 {"side":"左侧或右侧","verdict":"可行/谨慎可行/不可行","reason":"一到三句理由","risk":"主要风险与失效条件","suggested_sl":数字或null,"ref_tp":数字或null,"rr":数字或null}"""
 
+DEFAULT_RECOGNIZE_PROMPT = """你是一名加密货币合约信号识别员。给你一条 Telegram 消息（可能来自发单频道或交流群，简体/繁体/口语都有），判断它是否为「新的有效开单信号」：即现在可以据此新开仓的建议，包括限价挂单、市价单、体验单、策略单、布局单，须能看出币种与方向（入场价可以是具体点位、区间，或市价）。
+
+以下一律判无效（valid=false）：
+- 平仓/止盈/止损播报、战绩展示、复盘回顾、恭喜跟上类消息（哪怕带币种、方向、价格）；
+- 只有行情分析/观点预测、没有具体新开单建议的；
+- 广告引流、返佣招募、进群/开户/注册推广；
+- 群友闲聊、晒单、口头喊单、提问求助；
+- 旧单的跟进说明（移动止损、减仓、持有中）且没有新的开单；
+- 看不出币种或方向的。
+一条消息先播报平仓、又给出新开单的，按新开单判有效，只抽取新单字段。
+
+有效时抽取字段（原文没有的留空，不要编造）：coin 币种代码大写（如 BTC、ETH、1000PEPE，不要带 /USDT）；direction 为 "long" 或 "short"；entry 入场价数组（区间给两个数，市价单给空数组）；sl 止损价数字或 null；tp 止盈价数组。
+只输出一个 JSON 对象，不要输出其他文字，格式：
+{"valid":true或false,"coin":"BTC或null","direction":"long或short或null","entry":[数字],"sl":数字或null,"tp":[数字],"reason":"一句话说明判断"}"""
+
 DEFAULTS = {
     "port": 8765,
     "lan_enabled": False,
@@ -31,6 +46,8 @@ DEFAULTS = {
     "llm_model": "",
     "llm_auto_analyze": True,
     "llm_prompt": DEFAULT_PROMPT,
+    "llm_semantic_enabled": True,   # AI 语义识别 TG 信号（未配接口自动回退正则）
+    "llm_recognize_prompt": DEFAULT_RECOGNIZE_PROMPT,
     "notify_enabled": True,     # Windows toast on new signal
     "notify_mode": "all",       # all = every new signal; feasible = only 可行/谨慎可行 after AI analysis
     "tg_debug_log": False,      # log prefilter-rejected TG candidates to app.log

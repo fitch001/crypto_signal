@@ -2,7 +2,7 @@
 import asyncio, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app import binance, db, kol, llm, notify, state, tg, tray
+from app import binance, config, db, kol, llm, notify, state, tg, tray
 from app.parser import candidate_reason, is_signal_candidate, parse
 
 # 1) parser
@@ -96,6 +96,7 @@ assert ks["coin"] == "ETH" and ks["sl"] == 1550 and ks["id"] == "kol:x1"
 print("kol mapping ok")
 
 # 4) mock OpenAI-compatible server
+RECOGNIZE_CALLS = {"n": 0}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -114,6 +115,29 @@ class H(BaseHTTPRequestHandler):
                 chunk = {"choices": [{"delta": {"content": piece}}]}
                 self.wfile.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
+            return
+        sys_prompt = (req.get("messages") or [{}])[0].get("content", "")
+        if "识别员" in sys_prompt:      # AI 语义识别请求
+            RECOGNIZE_CALLS["n"] += 1
+            user_text = req["messages"][-1]["content"]
+            if "慢响应" in user_text:
+                time.sleep(2)
+            if "坏JSON" in user_text:
+                content = "这不是JSON"
+            elif any(k in user_text for k in
+                     ("已止盈离场", "平仓了", "战绩", "返佣", "行情分析")):
+                content = json.dumps({"valid": False, "reason": "非新开单"},
+                                     ensure_ascii=False)
+            else:   # 有效开单：抽取字段故意与正则不同，验证模型优先
+                content = json.dumps(
+                    {"valid": True, "coin": "ETH", "direction": "short",
+                     "entry": [1510, 1520], "sl": 1560, "tp": [1450],
+                     "reason": "新开单"}, ensure_ascii=False)
+            body = json.dumps({"choices": [{"message":
+                                            {"content": content}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers(); self.wfile.write(body)
             return
         content = json.dumps({"side": "左侧", "verdict": "谨慎可行",
                               "reason": "关键位埋伏，盈亏比达标",
@@ -349,16 +373,106 @@ async def handler_checks():
         await tg._handle_event(FakeEvent(cid, mid, text))
     await tg._handle_event(FakeEvent(-100424242, 9005,
                                      "BTC 做多 入场 45000 止损 44000"))
+    await asyncio.sleep(0.1)   # 入库异步任务完成
     ids = [x["id"] for x in db.board()]
     for want in ("tg:1555001234:9001", "tg:777:9002", "tg:1376870783:9003",
                  "tg:1555001234:9004"):
         assert want in ids, (want, ids)
     assert "tg:424242:9005" not in ids
     await tg._handle_event(FakeEvent(-777, 9006, "BTC 要涨了冲 45000"))
+    await asyncio.sleep(0.05)
     assert "tg:777:9006" not in [x["id"] for x in db.board()]
     assert state.status["tg_diag"]["received"] == before + 5
 asyncio.run(handler_checks())
 print("tg handler forms ok")
+
+# 9c) AI 语义识别流水线（mock 大模型）：有效抽取/无效丢弃/坏JSON/超时/
+# 未配置回退/开关关回退/同消息去重不重复调用
+async def semantic_checks():
+    from datetime import datetime, timezone
+    now_dt = datetime.fromtimestamp(time.time(), tz=timezone.utc)
+    tg._chats.clear(); tg._kinds.clear(); tg._seen.clear()
+    tg._chats[555] = "语义测试频道"; tg._kinds[555] = "channel"
+    saved = config._cfg
+    base_cfg = dict(config.DEFAULTS)
+    base_cfg.update({"llm_base_url": cfg["llm_base_url"],
+                     "llm_api_key": "test", "llm_model": "mock-model-1",
+                     "llm_semantic_enabled": True, "proxy": ""})
+    try:
+        config._cfg = dict(base_cfg)
+        assert llm.semantic_active(config.load())
+        assert llm.recognizer_status(config.load())["mode"] == "ai"
+        # 宽松预筛：平仓播报在语义模式下放行送模型（不再靠关键词挡）
+        ok_s, _ = candidate_reason("BTC 多单已止盈离场，落袋 30%",
+                                   "channel", semantic=True)
+        assert ok_s
+        ok_s, _ = candidate_reason("今天天气不错", "channel", semantic=True)
+        assert not ok_s
+        # 有效开单：模型抽取优先于正则（原文 BTC 多 45000，模型 ETH 空）
+        calls0 = RECOGNIZE_CALLS["n"]
+        assert await tg._ingest(555, "语义测试频道",
+                                "BTC 做多 入场 45000 止损 44000 止盈 47500",
+                                7001, now_dt)
+        sig = db.get("tg:555:7001")
+        assert sig["coin"] == "ETH" and sig["direction"] == "short" \
+            and sig["entry"] == [1510, 1520] and sig["sl"] == 1560 \
+            and sig["tp"] == [1450], sig
+        # 同消息重复送达：去重，不重复调用模型
+        assert not await tg._ingest(555, "语义测试频道",
+                                    "BTC 做多 入场 45000 止损 44000",
+                                    7001, now_dt)
+        assert RECOGNIZE_CALLS["n"] == calls0 + 1
+        # 平仓播报/战绩/广告/纯分析：模型判无效，不上板
+        for i, txt in enumerate((
+                "BTC 多单已止盈离场，落袋 30% 恭喜跟上",
+                "昨日战绩：ETH 空单 1500 完美止盈",
+                "注册返佣 70%，进群领策略，BTC 45000",
+                "行情分析：BTC 45000 附近震荡，关注 46000 压力")):
+            assert not await tg._ingest(555, "语义测试频道", txt,
+                                        7010 + i, now_dt), txt
+            assert db.get(f"tg:555:{7010 + i}") is None
+        # JSON 解析失败：丢弃不上板
+        assert not await tg._ingest(555, "语义测试频道",
+                                    "坏JSON BTC 做多 45000 止损 44000",
+                                    7020, now_dt)
+        assert db.get("tg:555:7020") is None
+        # 超时：丢弃不上板且释放占位（可重试）
+        tg.RECOGNIZE_TIMEOUT = 0.2
+        try:
+            assert not await tg._ingest(555, "语义测试频道",
+                                        "慢响应 BTC 做多 45000 止损 44000",
+                                        7021, now_dt)
+        finally:
+            tg.RECOGNIZE_TIMEOUT = 15
+        assert db.get("tg:555:7021") is None
+        assert "tg:555:7021" not in tg._seen
+        # 未配置接口：自动回退正则（平仓播报被关键词过滤，正常单上板）
+        config._cfg = {**base_cfg, "llm_base_url": "", "llm_model": ""}
+        assert not llm.semantic_active(config.load())
+        st = llm.recognizer_status(config.load())
+        assert st["mode"] == "regex" and "未配置" in st["detail"], st
+        calls1 = RECOGNIZE_CALLS["n"]
+        assert not await tg._ingest(555, "语义测试频道",
+                                    "BTC 多单已止盈离场，落袋 30%",
+                                    7030, now_dt)
+        assert await tg._ingest(555, "语义测试频道",
+                                "SOL 做多 入场 180 止损 175 止盈 195",
+                                7031, now_dt)
+        assert db.get("tg:555:7031")["coin"] == "SOL"
+        assert RECOGNIZE_CALLS["n"] == calls1   # 回退不调用模型
+        # 开关关闭：同样回退正则
+        config._cfg = {**base_cfg, "llm_semantic_enabled": False}
+        assert not llm.semantic_active(config.load())
+        assert llm.recognizer_status(config.load())["mode"] == "regex"
+        assert not await tg._ingest(555, "语义测试频道",
+                                    "ETH 平仓了，恭喜跟上的朋友 1500",
+                                    7040, now_dt)
+        assert RECOGNIZE_CALLS["n"] == calls1
+    finally:
+        config._cfg = saved
+        tg._seen.clear()
+asyncio.run(semantic_checks())
+print("ai semantic recognize ok")
 
 # 10) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
@@ -366,5 +480,7 @@ html = open(os.path.join(os.path.dirname(os.path.dirname(
 assert "copybtn" in html and "copyCoin" in html and "navigator.clipboard" in html
 assert "notify_enabled" in html and "new_tg" in html
 assert "tg-diag" in html and "tg_debug_log" in html
+assert "llm_semantic_enabled" in html and "llm_recognize_prompt" in html
+assert "pill-recognizer" in html and "recognizer" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

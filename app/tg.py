@@ -4,7 +4,7 @@ Catch-up reuses the listener's single client in the same process/event loop,
 so there is never a second connection on the same session."""
 import asyncio, logging, os, time
 from urllib.parse import urlparse
-from . import config, db, state
+from . import config, db, llm, state
 from .config import DATA
 from .parser import candidate_reason, parse
 
@@ -24,6 +24,21 @@ _entities = {}  # raw chat id -> Telethon entity (folder + clubs)
 _kinds = {}     # raw chat id -> "group" 交流群 / "channel" 发单频道
 _catchup_lock = asyncio.Lock()
 _handler_registered = False
+# AI 语义识别：异步处理不阻塞监听；并发限流 3；同消息去重不重复调用。
+RECOGNIZE_TIMEOUT = 15        # 秒，超时按无效丢弃记日志
+_recognize_sem = asyncio.Semaphore(3)
+_seen = {}                    # sig id -> ts，已送识别/已入库（防重复调用）
+
+
+def _claim(sig_id):
+    """同步占位去重（在 create_task 前调用，防并发重复送识别）。"""
+    if sig_id in _seen or db.get(sig_id):
+        return False
+    _seen[sig_id] = time.time()
+    if len(_seen) > 5000:     # 只保留最近占位，旧消息靠 db 去重
+        for k in list(_seen)[:2500]:
+            del _seen[k]
+    return True
 
 
 def _proxy_tuple(proxy):
@@ -151,29 +166,66 @@ def _raw_id(cid):
         return raw
 
 
-async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
-    """Shared prefilter/parse/insert for realtime + catch-up.
-    Returns True when a new signal was inserted."""
+def _prepare(raw, name, text, msg_id, msg_date, pinned=False):
+    """同步段：宽松预筛 + 去重占位 + 组装信号。返回 (sig, cfg) 或 None。
+    识别模式：AI 语义识别开且接口已配 -> semantic 宽松预筛后送大模型；
+    否则回退正则预筛（含平仓播报过滤），模式写入状态供界面明示。"""
+    cfg = config.load()
+    state.status["recognizer"] = llm.recognizer_status(cfg)
     kind = _kind_of(raw)
-    ok, reason = candidate_reason(text, kind, pinned=pinned)
+    semantic = llm.semantic_active(cfg)
+    ok, reason = candidate_reason(text, kind, pinned=pinned,
+                                  semantic=semantic)
     if not ok:
         if reason != "平仓播报过滤":  # 平仓播报静默过滤，不计数
             state.diag_reject(reason)
             if kind == "group":
                 state.diag_inc("group_rejected")
-        if config.load().get("tg_debug_log"):
+        if cfg.get("tg_debug_log"):
             log.info("TG 预筛拒绝 [%s] %s: %s", name, reason,
                      (text or "")[:160].replace("\n", " | "))
-        return False
+        return None
+    sig_id = f"tg:{raw}:{msg_id}"
+    if not _claim(sig_id):
+        return None
     state.diag_inc("prefilter_pass")
     ts = msg_date.timestamp() if msg_date else time.time()
     if pinned:
         # A still-pinned group order is live even if posted days ago;
         # board lifecycle is 12h from signal_time, so date it from now.
         ts = max(ts, time.time())
-    sig = {"id": f"tg:{raw}:{msg_id}", "source": "tg",
-           "source_name": name, "raw_text": text,
-           "signal_time": ts, **parse(text)}
+    sig = {"id": sig_id, "source": "tg", "source_name": name,
+           "raw_text": text, "signal_time": ts, "_kind": kind,
+           **parse(text)}
+    return sig, cfg
+
+
+async def _finish(sig, cfg):
+    """异步段：语义识别（限流/超时）-> 入库 -> 通知。返回是否新入库。
+    模型抽取字段优先，正则解析补模型没抽到的字段。识别判无效/解析
+    失败/超时一律不上板；超时与接口错误释放占位，手动刷新可重试。"""
+    if llm.semantic_active(cfg):
+        try:
+            async with _recognize_sem:
+                rec = await asyncio.wait_for(
+                    llm.recognize(cfg, sig["raw_text"], sig["source_name"],
+                                  sig.get("_kind", "channel"),
+                                  timeout=RECOGNIZE_TIMEOUT),
+                    timeout=RECOGNIZE_TIMEOUT + 5)
+        except Exception as e:
+            _seen.pop(sig["id"], None)
+            log.warning("TG AI 识别失败丢弃 [%s] %s: %s",
+                        sig["source_name"], sig["id"], str(e)[:200])
+            return False
+        if not rec.get("valid"):
+            log.info("TG AI 判无效 [%s] %s: %s", sig["source_name"],
+                     rec.get("reason", ""),
+                     (sig["raw_text"] or "")[:120].replace("\n", " | "))
+            return False
+        for field in ("coin", "direction", "entry", "sl", "tp"):
+            if rec.get(field):
+                sig[field] = rec[field]
+    sig.pop("_kind", None)
     if db.insert(sig):
         state.diag_inc("inserted")
         state.mark_signal("tg")
@@ -181,6 +233,15 @@ async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
             await _on_new(sig["id"])
         return True
     return False
+
+
+async def _ingest(raw, name, text, msg_id, msg_date, pinned=False):
+    """Shared prefilter/recognize/insert for realtime + catch-up.
+    Returns True when a new signal was inserted."""
+    prepared = _prepare(raw, name, text, msg_id, msg_date, pinned)
+    if not prepared:
+        return False
+    return await _finish(*prepared)
 
 
 def _ent_name(ent, fallback=None):
@@ -307,6 +368,7 @@ async def catch_up(limit_per_chat=20):
                 log.warning("TG 加载对话列表失败: %s", e)
         cutoff = time.time() - 12 * 3600
         new = 0
+        pending = []    # 语义识别任务（并发限流在 _finish 内信号量控制）
         failures = []   # "名字(id)：原因"
         missing = []    # club chats absent from the dialog list
         for raw, name in targets.items():
@@ -327,8 +389,10 @@ async def catch_up(limit_per_chat=20):
                     if msg.date and msg.date.timestamp() < cutoff:
                         break
                     state.diag_inc("catchup_seen")
-                    if await _ingest(raw, name, msg.text or "", msg.id, msg.date):
-                        new += 1
+                    prepared = _prepare(raw, name, msg.text or "",
+                                        msg.id, msg.date)
+                    if prepared:
+                        pending.append(asyncio.create_task(_finish(*prepared)))
                 if _kind_of(raw) == "group":
                     # Group official orders often sit in the pinned
                     # message, not in recent history. Same strict rule.
@@ -338,14 +402,21 @@ async def catch_up(limit_per_chat=20):
                                 ent, limit=1,
                                 filter=InputMessagesFilterPinned()):
                             state.diag_inc("catchup_seen")
-                            if await _ingest(raw, name, msg.text or "",
-                                             msg.id, msg.date, pinned=True):
-                                new += 1
+                            prepared = _prepare(raw, name, msg.text or "",
+                                                msg.id, msg.date,
+                                                pinned=True)
+                            if prepared:
+                                pending.append(asyncio.create_task(
+                                    _finish(*prepared)))
                     except Exception as e:
                         log.warning("TG 补抓置顶 %s(%s) 失败: %s", label, raw, e)
             except Exception as e:
                 failures.append(f"{label}({raw})：{_short_reason(e)}")
                 log.warning("TG 补抓会话 %s(%s) 失败: %s", label, raw, e)
+        if pending:
+            # 等本轮识别全部完成再报新增数（并发上限 3，单条超时丢弃）
+            results = await asyncio.gather(*pending, return_exceptions=True)
+            new = sum(1 for r in results if r is True)
         _diag_kinds()
         notes = []
         if failures:
@@ -390,8 +461,11 @@ async def _handle_event(event):
             name = name or getattr(chat, "title", None) or str(raw)
         state.diag_inc("received")
         state.diag(last_msg_at=time.time(), last_msg_chat=name)
-        await _ingest(raw, name, event.message.text or "",
-                      event.message.id, event.message.date)
+        prepared = _prepare(raw, name, event.message.text or "",
+                            event.message.id, event.message.date)
+        if prepared:
+            # 识别异步跑，不阻塞监听；卡片/弹窗在识别通过后出现
+            asyncio.create_task(_finish(*prepared))
     except Exception as e:
         state.set_status("tg", "处理出错", str(e)[:200])
 

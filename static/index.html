@@ -124,6 +124,7 @@ textarea{min-height:150px;line-height:1.6}
     <h1 id="pagetitle">总览</h1>
     <span class="pill" id="pill-tg"><i></i>TG 连接中…</span>
     <span class="pill" id="pill-kol"><i></i>观潮 连接中…</span>
+    <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
     <button class="btn" id="refresh-btn" onclick="manualRefresh()">⟳ 立刻刷新</button>
@@ -178,6 +179,9 @@ textarea{min-height:150px;line-height:1.6}
       <label>模型</label><div class="row"><input id="llm_model" list="models" placeholder="可手填，或测试连接后下拉选"><datalist id="models"></datalist>
       <button class="btn ghost small" onclick="llmTest()">测试连接</button></div>
       <label>自动分析</label><select id="llm_auto_analyze"><option value="true">开</option><option value="false">关（手动点分析）</option></select>
+      <label>AI 语义识别</label><select id="llm_semantic_enabled"><option value="true">开（大模型判断 TG 消息是否有效开单）</option><option value="false">关（正则识别）</option></select>
+      <div class="hint" id="recognizer-hint">开启后 TG 消息先宽松预筛，再由大模型语义识别：平仓播报/战绩/分析/广告/闲聊判无效不上板，有效开单抽取点位上板。未配置大模型接口时自动回退正则识别，顶部状态条会明示当前模式。识别会逐条调用大模型接口（交流群闲聊仍由严格预筛挡下，不逐条调用）。</div>
+      <label>识别提示词</label><textarea id="llm_recognize_prompt"></textarea>
       <label>分析提示词</label><textarea id="llm_prompt"></textarea>
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
@@ -302,10 +306,12 @@ function renderOverview(){
   <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
   <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('');
+ const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};
  const reasons=Object.entries(dg.reject_reasons||{}).sort((a,b)=>b[1]-a[1])
   .map(([k,v])=>k+' ×'+v).join('；')||'—';
  $('tg-diag').innerHTML=[
+  ['信号识别模式',esc(rec.label||'—')+(rec.detail?'（'+esc(rec.detail)+'）':'')],
   ['Crypto 文件夹会话',(dg.folder_chats??0)+' 个'],
   ['对话列表（补抓时查）',(dg.dialogs_total??0)+' 个（含归档 '+(dg.dialogs_archived??0)+' 个）'],
   ['俱乐部群已解析',(dg.club_found||[]).join('、')||'—'],
@@ -331,6 +337,11 @@ async function refresh(){
   const st=STATUS[k]||{};const ok=st.state=='已连接';
   const p=$('pill-'+k);p.className='pill '+(ok?'ok':'bad');
   p.innerHTML=`<i></i>${k=='tg'?'TG':'观潮'} ${esc(st.state||'')}`;}
+ const rec=STATUS.recognizer||{};
+ const pr=$('pill-recognizer');
+ pr.className='pill '+(rec.mode=='ai'?'ok':'bad');
+ pr.title=rec.detail||'';
+ pr.innerHTML=`<i></i>${esc(rec.label||'识别模式未知')}`;
  if(VIEW=='overview')renderOverview();
  if(['all','tg','kol'].includes(VIEW))renderList();}
 async function manualRefresh(){
@@ -409,15 +420,17 @@ async function sendChat(){
  }catch(e){typing.textContent='网络错误：'+e;}
  CHAT_BUSY=false;$('chat-send').disabled=false;$('chatinput').focus();}
 /* ===== 设置 ===== */
-const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','port','lan_password'];
+const FIELDS=['tg_api_id','tg_api_hash','tg_phone','kol_email','kol_password','kol_cookie','kol_poll_secs','proxy','llm_base_url','llm_api_key','llm_model','llm_prompt','llm_recognize_prompt','port','lan_password'];
 async function loadSettings(){const c=await(await fetch('/api/settings')).json();
  FIELDS.forEach(f=>$(f).value=c[f]??'');
  $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
+ $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;
  o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
+ o.llm_semantic_enabled=$('llm_semantic_enabled').value=='true';
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
  o.tg_debug_log=$('tg_debug_log').value=='true';return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});

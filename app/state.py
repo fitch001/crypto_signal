@@ -5,6 +5,8 @@ status = {
     "tg": {"state": "未登录", "detail": "", "last_signal": None},
     "kol": {"state": "未登录", "detail": "", "last_signal": None},
     "monitor": {"paused": False},
+    # TG 信号识别模式：ai=大模型语义识别 / regex=正则回退（界面明示）
+    "recognizer": {"mode": "regex", "label": "正则识别（回退）", "detail": ""},
     # TG pipeline diagnostics: where messages stop, at a glance.
     "tg_diag": {
         "folder_chats": 0,        # Crypto folder chats resolved

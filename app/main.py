@@ -138,13 +138,19 @@ async def index():
     return FileResponse(os.path.join(STATIC, "index.html"))
 
 
+def _sync_recognizer():
+    state.status["recognizer"] = llm.recognizer_status(config.load())
+
+
 @app.get("/api/board")
 async def get_board():
+    _sync_recognizer()
     return {"signals": db.board(), "status": state.status}
 
 
 @app.get("/api/status")
 async def get_status():
+    _sync_recognizer()
     return state.status
 
 
@@ -296,7 +302,10 @@ async def save_settings(request: Request):
     body = await request.json()
     body = {k: v for k, v in body.items() if v != "********"}
     config.save(body)
-    return {"ok": True, "note": "端口/局域网开关需重启程序生效"}
+    _sync_recognizer()
+    state.broadcast("refresh", {})
+    return {"ok": True, "note": "端口/局域网开关需重启程序生效",
+            "recognizer": state.status["recognizer"]}
 
 
 @app.post("/api/llm/test")

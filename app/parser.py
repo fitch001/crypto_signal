@@ -91,18 +91,30 @@ def find_coin(text):
     return None
 
 
-def candidate_reason(text: str, kind: str = "channel", pinned: bool = False):
+def candidate_reason(text: str, kind: str = "channel", pinned: bool = False,
+                     semantic: bool = False):
     """Return (is_candidate, reason). kind: "group" 交流群严格预筛，
     "channel" 发单频道放宽预筛（繁体/口语认）。置顶消息同规则，
-    不因置顶放宽。Reason explains a rejection for diagnostics."""
+    不因置顶放宽。Reason explains a rejection for diagnostics.
+
+    semantic=True（AI 语义识别开启时）：预筛只挡明显无关，语义判断交给
+    大模型——频道消息只要带币种/方向/点位词与数字（或币种+方向的市价单）
+    就送识别，平仓播报/分析/广告由模型判无效，不再靠关键词过滤；
+    交流群严格规则保留为预筛（群友闲聊量太大，不逐条送模型）。"""
     if not text or not text.strip():
         return False, "空文本"
-    if _is_close_broadcast(text):
+    if not semantic and _is_close_broadcast(text):
         return False, "平仓播报过滤"
     has_dir = bool(DIR_LONG.search(text) or DIR_SHORT.search(text))
     has_key = bool(KEYS.search(text))
     has_coin = find_coin(text) is not None
     nums = len(NUM.findall(text))
+    if semantic and kind != "group":
+        if nums >= 1 and (has_coin or has_dir or has_key):
+            return True, ""
+        if has_coin and has_dir:      # 市价单可能不带数字
+            return True, ""
+        return False, "无币种/方向/数字（明显无关）"
     if kind == "group":
         official = bool(OFFICIAL_RE.search(text))
         structured = bool(ENTRY_LABEL.search(text)

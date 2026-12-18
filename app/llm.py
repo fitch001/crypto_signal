@@ -11,6 +11,24 @@ def configured(cfg):
     return bool(_base(cfg) and cfg.get("llm_model"))
 
 
+def semantic_active(cfg):
+    """AI 语义识别是否真正在工作：开关开 + 接口已配置。"""
+    return bool(cfg.get("llm_semantic_enabled", True)) and configured(cfg)
+
+
+def recognizer_status(cfg):
+    """当前 TG 信号识别模式（界面明示，避免以为 AI 在工作其实没配）。"""
+    if semantic_active(cfg):
+        return {"mode": "ai", "label": "AI 语义识别",
+                "detail": f"大模型判断有效开单（{cfg.get('llm_model')}）"}
+    if cfg.get("llm_semantic_enabled", True):
+        return {"mode": "regex", "label": "正则识别（回退）",
+                "detail": "AI 语义识别已开但大模型接口未配置，"
+                          "当前用正则预筛+平仓播报过滤；去设置页配接口后自动切 AI"}
+    return {"mode": "regex", "label": "正则识别",
+            "detail": "AI 语义识别已关闭，当前用正则预筛+平仓播报过滤"}
+
+
 async def list_models(cfg):
     headers = {}
     if cfg.get("llm_api_key"):
@@ -66,6 +84,73 @@ async def analyze(cfg, sig):
         except Exception:
             pass
     return {"raw": content}
+
+
+def _num_list(v):
+    if v is None:
+        return []
+    if isinstance(v, (int, float)):
+        return [float(v)]
+    if isinstance(v, str):
+        return [float(x) for x in re.findall(r"\d+(?:\.\d+)?", v)]
+    if isinstance(v, (list, tuple)):
+        out = []
+        for x in v:
+            out += _num_list(x)
+        return out
+    return []
+
+
+def _norm_recognition(data):
+    """校验并归一化模型识别结果；结构不对抛 ValueError（按无效丢弃）。"""
+    if not isinstance(data, dict) or not isinstance(data.get("valid"), bool):
+        raise ValueError("识别结果缺 valid 布尔字段")
+    if not data["valid"]:
+        return {"valid": False, "reason": str(data.get("reason") or "")[:200]}
+    coin = data.get("coin")
+    coin = str(coin).strip().upper().replace("/USDT", "").replace("USDT", "") \
+        if coin else None
+    direction = data.get("direction")
+    direction = {"long": "long", "short": "short", "多": "long",
+                 "做多": "long", "空": "short", "做空": "short"}.get(
+                     str(direction).strip().lower()) if direction else None
+    if not coin and not direction:
+        raise ValueError("识别为有效但币种与方向都缺失")
+    sl = _num_list(data.get("sl"))
+    return {"valid": True, "coin": coin or None, "direction": direction,
+            "entry": _num_list(data.get("entry")),
+            "sl": sl[0] if sl else None, "tp": _num_list(data.get("tp")),
+            "reason": str(data.get("reason") or "")[:200]}
+
+
+async def recognize(cfg, text, source_name="", kind="channel", timeout=15):
+    """语义识别一条 TG 消息是否为新的有效开单信号，并抽取字段。
+    返回归一化 dict（valid True/False）；接口错误/超时/JSON 解析失败抛异常，
+    调用方按无效丢弃并记日志，绝不误上板。"""
+    from .config import DEFAULT_RECOGNIZE_PROMPT
+    headers = {"Content-Type": "application/json"}
+    if cfg.get("llm_api_key"):
+        headers["Authorization"] = f"Bearer {cfg['llm_api_key']}"
+    where = "交流群" if kind == "group" else "发单频道"
+    payload = {"model": cfg["llm_model"], "temperature": 0,
+               "messages": [
+                   {"role": "system",
+                    "content": cfg.get("llm_recognize_prompt")
+                    or DEFAULT_RECOGNIZE_PROMPT},
+                   {"role": "user",
+                    "content": f"来源：{source_name}（{where}）\n消息：\n{text[:2000]}"}]}
+    kwargs = {"timeout": timeout, "trust_env": False}
+    if cfg.get("proxy"):
+        kwargs["proxy"] = cfg["proxy"]
+    async with httpx.AsyncClient(**kwargs) as c:
+        r = await c.post(f"{_base(cfg)}/chat/completions",
+                         headers=headers, json=payload)
+        r.raise_for_status()
+        content = r.json()["choices"][0]["message"]["content"]
+    m = re.search(r"\{.*\}", content or "", re.S)
+    if not m:
+        raise ValueError(f"识别响应无 JSON: {(content or '')[:120]}")
+    return _norm_recognition(json.loads(m.group(0)))
 
 
 def chat_context(sig):
