@@ -139,7 +139,7 @@ def _attach_events(c, sigs):
         f"""SELECT signal_id,event,qty,price,pos_from,pos_to,avg_price,
                    mark_price,pnl,leverage,event_time
             FROM live_events WHERE signal_id IN ({ph})
-            ORDER BY event_time ASC""", ids).fetchall()
+            ORDER BY CAST(event_time AS INTEGER) ASC, created_at ASC""", ids).fetchall()
     by_id = {s["id"]: [] for s in sigs}
     for r in rows:
         d = dict(r)

@@ -294,6 +294,7 @@ textarea{min-height:150px;line-height:1.6}
     <h1 id="pagetitle">总览</h1>
     <span class="pill" id="pill-tg"><i></i>TG 连接中…</span>
     <span class="pill" id="pill-kol"><i></i>观潮 连接中…</span>
+    <span class="pill" id="pill-webmon"><i></i>SafeXTM网页 未连接</span>
     <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
     <span class="pill" id="pill-feed"><i></i>行情流…</span>
     <span class="pill" id="pill-version" title="当前运行版本">v…</span>
@@ -566,7 +567,7 @@ function card(s){
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
  const sel=SELECTED.has(s.id);
  return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}${liveBadge(s)}
- <span class="tag src">${s.source=='tg'?'TG':'观潮'} · ${esc(s.source_name||'')}</span>
+ <span class="tag src">${s.source=='tg'?'TG':s.source=='safextm'?'SafeXTM':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time">${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
  <div class="levels"><span>入场 <b>${fmt(s.entry)}</b></span><span>止损 <b>${fmt(s.sl)}</b></span>
@@ -585,7 +586,7 @@ function safeCard(s){try{return card(s||{});}catch(e){return '<div class="card">
 /* ===== 勾选批量管理 ===== */
 function currentList(){ /* 当前页实际显示的信号（全选范围） */
  if(VIEW=='overview')return SIGNALS.slice(0,5);
- let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW);
+ let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW||(VIEW=='tg'&&s.source=='safextm'));
  const fd=$('f-dir').value,fv=$('f-verdict').value,fst=$('f-state').value;
  if(fd)list=list.filter(s=>s.direction==fd);
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
@@ -688,12 +689,17 @@ async function refresh(){
  const alive=new Set(SIGNALS.map(s=>s.id));
  for(const id of[...SELECTED])if(!alive.has(id))SELECTED.delete(id);
  $('cnt-all').textContent=SIGNALS.length;
- $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg').length;
+ $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg'||s.source=='safextm').length;
  $('cnt-kol').textContent=SIGNALS.filter(s=>s.source=='kol').length;
  for(const k of['tg','kol']){
   const st=STATUS[k]||{};const ok=st.state=='已连接';
   const p=$('pill-'+k);p.className='pill '+(ok?'ok':'bad');
   p.innerHTML=`<i></i>${k=='tg'?'TG':'观潮'} ${esc(st.state||'')}`;}
+ const wm=STATUS.webmon||{};const pw=$('pill-webmon');
+ if(pw){const fresh=wm.last_seen&&(Date.now()/1000-wm.last_seen<90);
+  pw.className='pill '+(fresh?'ok':'bad');
+  pw.innerHTML=`<i></i>SafeXTM网页 ${esc(fresh?'已连接':(wm.state||'未连接'))}`;
+  pw.title=wm.detail||'';}
  const rec=STATUS.recognizer||{};
  const pr=$('pill-recognizer');
  pr.className='pill '+(rec.mode=='ai'?'ok':'bad');

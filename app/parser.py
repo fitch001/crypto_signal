@@ -274,7 +274,7 @@ def _nums(s):
     if not s:
         return []
     out = []
-    for x in re.split(r"[-/、,，\s]+", s):
+    for x in re.split(r"[-/、,，\s—–]+", s):
         try:
             out.append(float(x))
         except ValueError:
@@ -299,12 +299,16 @@ def parse(text: str) -> dict:
         direction = "long"
     elif sm:
         direction = "short"
+    if direction is None:
+        dm = re.search(r"\[方向\]\s*[:：]?\s*(多|空|做多|做空|long|short)", text, re.I)
+        if dm:
+            direction = "long" if dm.group(1) in ("多", "做多") or dm.group(1).lower() == "long" else "short"
 
     def grab(*pats):
         # Try labels in priority order: an explicit 進場價 beats a stray
         # 限價 mention earlier in the text (多頭限價單 槓桿：17倍 ...).
         for pat in pats:
-            m = re.search(pat + r"[^0-9]{0,6}([0-9]+(?:\.[0-9]+)?(?:(?:\s*[-/、,，]\s*|\s+)[0-9]+(?:\.[0-9]+)?)*)", text)
+            m = re.search(pat + r"[^0-9]{0,6}([0-9]+(?:\.[0-9]+)?(?:(?:\s*[-/、,，—–]\s*|\s+)[0-9]+(?:\.[0-9]+)?)*)", text)
             if m:
                 return m.group(1)
         return None
@@ -315,10 +319,10 @@ def parse(text: str) -> dict:
     else:
         entry = _nums(grab(r"(?:入场价|入場價|进场价|進場價|开仓价|開倉價|挂单价|掛單價)",
                            r"(?:入场|入場|进场|進場|开仓(?!均价|数量)|開倉(?!均價|數量))",
-                           r"(?:限价|限價|市价|市價)"))
+                           r"(?:限价|限價|市价|市價)", r"\[位置\]"))
     sl_list = _nums(grab(r"(?:止损价|止損價|停损价|停損價)",
-                         r"(?:止损|止損|停损|停損|SL|sl)"))
+                         r"(?:止损|止損|停损|停損|SL|sl)", r"\[止笋\]"))
     tp = _nums(grab(r"(?:止盈价|獲利了結價|获利了结价|目标价|目標價)",
-                    r"(?:止盈|獲利了結|获利了结|目标|目標|TP|tp)"))
+                    r"(?:止盈|獲利了結|获利了结|目标|目標|TP|tp)", r"\[止楹\]"))
     return {"coin": coin, "direction": direction, "entry": entry,
             "sl": sl_list[0] if sl_list else None, "tp": tp}

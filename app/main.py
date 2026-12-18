@@ -251,7 +251,9 @@ app = FastAPI(title="本地信号看板", lifespan=lifespan)
 async def lan_auth(request: Request, call_next):
     cfg = config.load()
     if cfg.get("lan_enabled") and cfg.get("lan_password"):
-        if request.url.path not in ("/api/login",):
+        loopback = request.client and request.client.host in ("127.0.0.1", "::1")
+        if request.url.path not in ("/api/login",) and not (
+                loopback and request.url.path.startswith("/api/webmon/")):
             token = hashlib.sha256(cfg["lan_password"].encode()).hexdigest()
             if request.cookies.get("auth") != token:
                 return JSONResponse({"error": "需要密码"}, status_code=401)
@@ -553,3 +555,62 @@ async def kol_login():
     # 回显昵称 / cookie 来源 / 诊断摘要 (尝试路径与状态码)。
     await kol.login(config.load(), force=True)
     return kol.login_info()
+
+
+# ---- SafeXTM 网页监控接入（浏览器脚本 -> 本地程序，仅白名单两群）----
+WEBMON_ALLOW = ("钻石VIP", "禁言发单")
+WEBMON_DENY = ("交流群",)
+
+
+def _webmon_allowed(chat):
+    chat = chat or ""
+    return (any(k in chat for k in WEBMON_ALLOW)
+            and not any(k in chat for k in WEBMON_DENY))
+
+
+@app.post("/api/webmon/heartbeat")
+async def webmon_heartbeat(request: Request):
+    body = await request.json()
+    st = state.status["webmon"]
+    st["state"] = "已连接"
+    st["last_seen"] = time.time()
+    st["detail"] = str(body.get("detail") or "")[:120]
+    return {"ok": True}
+
+
+@app.post("/api/webmon/diag")
+async def webmon_diag(request: Request):
+    body = await request.json()
+    path = os.path.join(config.DATA, "webmon_diag.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(body, f, ensure_ascii=False)
+    return {"ok": True, "saved": "data/webmon_diag.json"}
+
+
+@app.post("/api/webmon/messages")
+async def webmon_messages(request: Request):
+    body = await request.json()
+    chat = str(body.get("chat") or "")
+    if not _webmon_allowed(chat):
+        return JSONResponse({"ok": False, "error": "不在白名单"}, status_code=403)
+    st = state.status["webmon"]
+    st["state"] = "已连接"
+    st["last_seen"] = time.time()
+    inserted = []
+    for m in (body.get("messages") or [])[:50]:
+        text = str(m.get("text") or "").strip()
+        if not text:
+            continue
+        sender = str(m.get("sender") or "").strip()
+        full = f"{sender}: {text}" if sender and sender not in text[:40] else text
+        key = str(m.get("key") or hashlib.sha256(
+            (chat + full).encode()).hexdigest()[:24])
+        st["received"] = st.get("received", 0) + 1
+        sid = await tg.ingest_web(chat, full, key, m.get("ts"))
+        if sid:
+            inserted.append(sid)
+            if tg._on_new is None:  # TG 监听未起时自己触发核价/分析
+                await on_new(sid)
+    if inserted:
+        state.broadcast("refresh", {})
+    return {"ok": True, "inserted": inserted}

@@ -340,3 +340,17 @@
   AI 对话/分析上下文会带上实盘动态。TG 诊断新增挂卡计数。
 - 更新：托盘退出旧版 → git pull → 双击 start.bat，保留 data，
   顶栏显示 v4.22。
+
+## v4.23 SafeXTM 网页监控接入
+- 官方网页端（web.safextm.com）挂机监控：浏览器脚本
+  `tools/safextm-webmon.user.js`（Tampermonkey）只盯白名单两群
+  ——汇盈钻石VIP分析群（二群）、零二-梵越老师禁言发单群，
+  交流群不碰（脚本与服务端双白名单）。
+- 脚本盯会话列表，新消息自动点开提取全文（会标记已读），
+  经本机接口 `/api/webmon/messages` 送入，与 TG 同流水线：
+  预筛、AI 识别、核价、上板、通知；来源标「SafeXTM · 群名」。
+- 心跳 30 秒一次，顶栏「SafeXTM网页」 pill 显示在线/掉线；
+  脚本启动时把页面结构样本发到 `data/webmon_diag.json` 供校准。
+- 使用：更新程序（托盘退出→git pull→start.bat，顶栏 v4.23）；
+  Chrome 装 Tampermonkey 并导入脚本；网页端登录后标签页挂机，
+  不要在该标签页手动聊天。登录过期需重新扫码。

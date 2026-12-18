@@ -1,11 +1,13 @@
 """Runtime status + SSE broadcast + monitor pause switch + TG diagnostics."""
 import asyncio, time
 
-VERSION = "4.22"
+VERSION = "4.23"
 
 status = {
     "version": VERSION,
     "tg": {"state": "未登录", "detail": "", "last_signal": None},
+    "webmon": {"state": "未连接", "detail": "等浏览器脚本心跳",
+               "last_signal": None, "last_seen": None, "received": 0},
     "kol": {"state": "未登录", "detail": "", "last_signal": None,
             "cookie_source": "", "last_login_at": None, "nickname": "",
             "diag": ""},

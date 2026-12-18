@@ -1504,7 +1504,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.22", state.VERSION
+assert state.VERSION == "4.23", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1965,4 +1965,25 @@ for _hook22 in ("liveHtml", "liveBadge", "实盘动态", "实盘持仓中",
                 "实盘已", "live_attached"):
     assert _hook22 in _html22, _hook22
 print("v4.22 live-event attach-to-card ok")
+# v4.23 SafeXTM 网页监控接入：白名单 + 同流水线入库 + 去重
+from app import main as _main23
+assert _main23._webmon_allowed("汇盈社区钻石VIP分析群（二群）")
+assert _main23._webmon_allowed("汇盈社区零二-梵越老师禁言发单群")
+assert not _main23._webmon_allowed("汇盈社区零二-梵越老师内部交流群")
+assert not _main23._webmon_allowed("SafeXTM")
+async def _web23():
+    sid = await tg.ingest_web(
+        "汇盈社区零二-梵越老师禁言发单群",
+        "汇盈-零贰: [品种] ETH [方向] 空 [位置] 1473附近 止损 1488 止盈 1435",
+        "webtest1", time.time())
+    assert sid and sid.startswith("safextm:"), sid
+    got = db.get(sid)
+    assert got["source"] == "safextm" and got["coin"] == "ETH", got
+    again = await tg.ingest_web(
+        "汇盈社区零二-梵越老师禁言发单群",
+        "汇盈-零贰: [品种] ETH [方向] 空 [位置] 1473附近 止损 1488 止盈 1435",
+        "webtest1", time.time())
+    assert again is None, again
+asyncio.run(_web23())
+print("v4.23 webmon ingest ok")
 print("ALL SELFTESTS PASSED")

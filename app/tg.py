@@ -168,18 +168,19 @@ def _raw_id(cid):
         return raw
 
 
-def _prepare(raw, name, text, msg_id, msg_date, pinned=False):
+def _prepare(raw, name, text, msg_id, msg_date, pinned=False,
+             source="tg", kind_override=None):
     """同步段：宽松预筛 + 去重占位 + 组装信号。返回 (sig, cfg) 或 None。
     识别模式：AI 语义识别开且接口已配 -> semantic 宽松预筛后送大模型；
     否则回退正则预筛（含平仓播报过滤），模式写入状态供界面明示。"""
     cfg = config.load()
     state.status["recognizer"] = llm.recognizer_status(cfg)
-    kind = _kind_of(raw)
+    kind = kind_override or _kind_of(raw)
     # 实盘仓位变动（加仓/减仓/平仓/清仓）：不上新卡，挂到原开仓卡
     # 显示；找不到原卡先存孤儿，开仓卡后到时认领。不送大模型。
     live_ev = parse_live_event(text)
     if live_ev:
-        sig_id = f"tg:{raw}:{msg_id}"
+        sig_id = f"{source}:{raw}:{msg_id}"
         if not _claim(sig_id):
             return None
         ts = msg_date.timestamp() if msg_date else time.time()
@@ -209,7 +210,7 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False):
             log.info("TG 预筛拒绝 [%s] %s: %s", name, reason,
                      (text or "")[:160].replace("\n", " | "))
         return None
-    sig_id = f"tg:{raw}:{msg_id}"
+    sig_id = f"{source}:{raw}:{msg_id}"
     if not _claim(sig_id):
         return None
     state.diag_inc("prefilter_pass")
@@ -218,7 +219,7 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False):
         # A still-pinned group order is live even if posted days ago;
         # board lifecycle is 12h from signal_time, so date it from now.
         ts = max(ts, time.time())
-    sig = {"id": sig_id, "source": "tg", "source_name": name,
+    sig = {"id": sig_id, "source": source, "source_name": name,
            "raw_text": text, "signal_time": ts, "_kind": kind,
            **parse(text)}
     return sig, cfg
@@ -268,7 +269,7 @@ async def _finish(sig, cfg):
             state.diag_inc("live_attached", claimed)
             log.info("TG 开仓卡认领孤儿动态 %s 条 -> %s", claimed, sig["id"])
         state.diag_inc("inserted")
-        state.mark_signal("tg")
+        state.mark_signal(sig.get("source") if sig.get("source") in state.status else "tg")
         if _on_new:
             await _on_new(sig["id"])
         return True
@@ -559,3 +560,17 @@ async def run(on_new, on_update=None):
         except Exception as e:
             state.set_status("tg", "连接失败", str(e)[:200])
         await asyncio.sleep(10)
+
+
+async def ingest_web(name, text, key, ts=None):
+    """SafeXTM 网页监控接入：与 TG 同流水线（预筛/AI识别/入库/通知）。
+    发单群按 channel 放宽预筛；key 为脚本给的消息指纹，重复发送去重。"""
+    from datetime import datetime, timezone
+    msg_date = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
+    prepared = _prepare(name, name, text, key, msg_date,
+                        source="safextm", kind_override="channel")
+    if not prepared:
+        return None
+    sig = prepared[0]
+    inserted = await _finish(*prepared)
+    return sig["id"] if inserted else None
