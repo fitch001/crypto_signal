@@ -980,5 +980,12 @@ assert "INTERVALS" in html and "setInterval2" in html and "loadChart" in html
 assert "openChart" in html and "看图" in html and "/api/chart-symbol" in html
 assert "chart-hint" in html and "tradingview.com" in html
 assert "log_retention_days" in html and "日志保留天数" in html
+# preset studies: Bollinger Bands + EMA65 + EMA144 toggles persisted locally
+for hook in ("study-bb", "study-ema65", "study-ema144", "toggleStudy",
+             "buildStudies", "chart-studies", "BB@tv-basicstudies",
+             "MAExp@tv-basicstudies", "length:65", "length:144",
+             "params.set('studies'"):
+    assert hook in html, hook
+print("chart studies hooks ok")
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

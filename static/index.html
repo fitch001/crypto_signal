@@ -77,6 +77,7 @@ table.kv td:first-child{color:#8a94a6;width:150px}
 .card .ops{margin-top:12px;display:flex;gap:8px}
 .empty{color:#8a94a6;padding:36px;text-align:center;border:1px dashed #d9dee6;border-radius:8px;background:#fff}
 /* ===== chart ===== */
+.chart-study{font-size:13px;color:#5b6577;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
 #chart-wrap{background:#131722;border:1px solid #e4e7ed;border-radius:8px;overflow:hidden;position:relative}
 #chart-frame{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;display:block}
 #chart-hint{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#d1d4dc;
@@ -196,13 +197,16 @@ textarea{min-height:150px;line-height:1.6}
           <option value="币安">币安</option><option value="欧易">欧易</option><option value="Bitget">Bitget</option>
         </select>
         <span id="chart-intervals"></span>
+        <label class="chart-study"><input type="checkbox" id="study-bb" checked onchange="toggleStudy()"> 布林带</label>
+        <label class="chart-study"><input type="checkbox" id="study-ema65" checked onchange="toggleStudy()"> EMA65</label>
+        <label class="chart-study"><input type="checkbox" id="study-ema144" checked onchange="toggleStudy()"> EMA144</label>
         <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
       </div>
       <div id="chart-wrap">
         <iframe id="chart-frame" title="TradingView 图表" allowfullscreen></iframe>
         <div id="chart-hint">TradingView 图表加载中…<br>图表需联网加载 tradingview.com；长时间空白多半是网络/代理未放行该域名，检查代理设置后刷新本页。</div>
       </div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">图表由 TradingView 官方 widget 提供（公开嵌入，无需 Key），符号按信号价格来源选对应交易所永续；倍数币币安用 1000x 名，XAU 用币安黄金永续。</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">图表由 TradingView 官方 widget 提供（公开嵌入，无需 Key），符号按信号价格来源选对应交易所永续；倍数币币安用 1000x 名，XAU 用币安黄金永续。预设指标：布林带(20/2)、EMA65、EMA144，工具栏可开关。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -586,6 +590,21 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
 /* ===== TradingView 图表 ===== */
 let CHART={coin:'BTC',source:'币安',interval:'15',inited:false};
 const INTERVALS=[['1','1m'],['5','5m'],['15','15m'],['60','1h'],['240','4h'],['D','1d']];
+/* 预设指标：布林带(20/2) + EMA65 + EMA144，勾选状态记 localStorage */
+const STUDY_DEFS=[['bb','BB@tv-basicstudies',null],
+ ['ema65','MAExp@tv-basicstudies',{length:65}],
+ ['ema144','MAExp@tv-basicstudies',{length:144}]];
+function studyState(){try{return JSON.parse(localStorage.getItem('chart-studies')||'{}');}catch(e){return{};}}
+function buildStudies(){const st=studyState();const out=[];
+ STUDY_DEFS.forEach(([key,id,inputs])=>{if(st[key]!==false)
+  out.push(inputs?{id,inputs}:{id});});
+ return out;}
+function renderStudies(){const st=studyState();
+ STUDY_DEFS.forEach(([key])=>{const el=$('study-'+key);if(el)el.checked=st[key]!==false;});}
+function toggleStudy(){const st={};
+ STUDY_DEFS.forEach(([key])=>{const el=$('study-'+key);st[key]=el?el.checked:true;});
+ try{localStorage.setItem('chart-studies',JSON.stringify(st));}catch(e){}
+ loadChart();}
 function chartCoins(){ /* 看板币种去重，带价格来源 */
  const seen=new Map();
  SIGNALS.forEach(s=>{if(s.coin&&!seen.has(s.coin))seen.set(s.coin,s.price_source||'币安');});
@@ -613,6 +632,8 @@ async function loadChart(){
  const params=new URLSearchParams({symbol,interval:CHART.interval,theme:'dark',
   style:'1',locale:'zh_CN',timezone:'Asia/Shanghai',hidesidetoolbar:'0',
   symboledit:'1',saveimage:'0',allow_symbol_change:'1'});
+ const studies=buildStudies();
+ if(studies.length)params.set('studies',JSON.stringify(studies));
  const frame=$('chart-frame'),hint=$('chart-hint');
  hint.classList.add('on');
  frame.onload=()=>hint.classList.remove('on');
@@ -620,14 +641,14 @@ async function loadChart(){
  frame._t=setTimeout(()=>{if(hint.classList.contains('on'))
   hint.innerHTML='TradingView 图表还没加载出来。<br>图表需联网加载 tradingview.com；代理环境下若该域名未放行会一直空白，检查代理/网络后重新点「图表」页或换周期重试。';},8000);
  frame.src='https://www.tradingview.com/widgetembed/?'+params.toString();}
-function initChart(){renderChartOptions();renderIntervals();
+function initChart(){renderChartOptions();renderIntervals();renderStudies();
  if(!CHART.inited){CHART.inited=true;loadChart();}}
 function chartFromSelect(){const[coin,source]=$('chart-coin').value.split('|');
  CHART.coin=coin;CHART.source=source||'币安';loadChart();}
 function chartFromManual(){const v=$('chart-manual').value.trim().toUpperCase();
  if(!v)return;CHART.coin=v.replace(/[/-]USDT$/,'').replace(/USDT$/,'');loadChart();}
 function openChart(coin,source){CHART.coin=coin;CHART.source=source||'币安';
- CHART.inited=true;show('chart');renderChartOptions();renderIntervals();loadChart();}
+ CHART.inited=true;show('chart');renderChartOptions();renderIntervals();renderStudies();loadChart();}
 
 refresh();setInterval(refresh,30000);
 /* ===== 行情流逐秒价格（节流渲染：每秒最多刷一次 DOM） ===== */
