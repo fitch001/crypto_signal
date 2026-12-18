@@ -95,7 +95,9 @@ textarea{min-height:150px;line-height:1.6}
 .dfoot .sub{display:flex;justify-content:space-between;margin-top:8px;font-size:12.5px;color:#8a94a6}
 .dfoot .sub a{cursor:pointer}
 #toast{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#1f2329;color:#fff;
-  padding:9px 20px;border-radius:6px;font-size:13.5px;z-index:50;display:none;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+  padding:9px 20px;border-radius:6px;font-size:13.5px;z-index:50;display:none;box-shadow:0 4px 16px rgba(0,0,0,.25);
+  max-width:min(760px,92vw);line-height:1.6;word-break:break-word;text-align:left}
+#refresh-note{max-width:46vw;text-align:right;line-height:1.5}
 @media(max-width:820px){
  #sidebar{width:60px;flex-basis:60px}#sidebar .logo span,#sidebar nav a .lbl,#sidebar nav .grp,#sidebar .foot{display:none}
  #sidebar nav a{justify-content:center;padding:13px 0}#sidebar nav a .cnt{display:none}
@@ -231,7 +233,7 @@ function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.floor(
  if(s<3600)return Math.floor(s/60)+'分钟前';return (s/3600).toFixed(1)+'小时前';}
 function esc(s){return String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';
- clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3200);}
+ clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',t.length>60?9000:3200);}
 async function copyCoin(coin,btn){
  let ok=false;
  try{await navigator.clipboard.writeText(coin);ok=true;}

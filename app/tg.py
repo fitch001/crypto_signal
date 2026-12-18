@@ -11,6 +11,9 @@ from .parser import is_signal_candidate, parse
 log = logging.getLogger("signal-app.tg")
 
 CLUB_IDS = {1376870783, 2158856702, 3938375331}
+CLUB_NAMES = {1376870783: "极客俱乐部合约交流群",
+              2158856702: "汇盈俱乐部行情学习群",
+              3938375331: "汇盈俱乐部（行情交流群）"}
 SESSION = os.path.join(DATA, "tg_session")
 _client = None
 _pending = {}   # login flow state
@@ -112,6 +115,41 @@ async def _ingest(raw, name, text, msg_id, msg_date):
     return False
 
 
+def _ent_name(ent, fallback=None):
+    return (getattr(ent, "title", None)
+            or getattr(ent, "first_name", None) or fallback)
+
+
+async def _prime_entities(client):
+    """Load every dialog's entity into the cache.
+
+    Club chats are not in the Crypto folder, so _folder_chats() never
+    caches them; resolving a bare PeerChannel(id) then fails because
+    Telethon needs the channel's access_hash, which only comes with a
+    real entity. The dialog list carries full entities (access_hash
+    included), so prime the cache from there before catch-up.
+    Returns {raw_id: name} for all dialogs seen."""
+    names = {}
+    dialogs = []
+    if hasattr(client, "iter_dialogs"):
+        async for d in client.iter_dialogs():
+            dialogs.append(d)
+    elif hasattr(client, "get_dialogs"):
+        dialogs = await client.get_dialogs()
+    for d in dialogs:
+        ent = getattr(d, "entity", None)
+        if ent is None or getattr(ent, "id", None) is None:
+            continue
+        _entities[ent.id] = ent
+        names[ent.id] = getattr(d, "name", None) or _ent_name(ent, str(ent.id))
+    return names
+
+
+def _short_reason(e):
+    msg = str(e).strip() or e.__class__.__name__
+    return msg[:100]
+
+
 async def catch_up(limit_per_chat=20):
     """Manual refresh: pull recent history from folder + club chats and run
     it through the same pipeline (dedupe by message id), catching anything
@@ -135,29 +173,56 @@ async def catch_up(limit_per_chat=20):
             pass
         targets = dict(_chats)
         for cid in CLUB_IDS:
-            targets.setdefault(cid, None)
+            targets.setdefault(cid, CLUB_NAMES.get(cid))
+        # Club chats aren't in the folder cache: prime entity cache from
+        # the dialog list (carries access_hash) before resolving targets.
+        dialog_names = {}
+        if any(raw not in _entities for raw in targets):
+            try:
+                dialog_names = await _prime_entities(_client)
+            except Exception as e:
+                log.warning("TG 加载对话列表失败: %s", e)
         cutoff = time.time() - 12 * 3600
         new = 0
-        errors = 0
+        failures = []   # "名字(id)：原因"
+        missing = []    # club chats absent from the dialog list
         for raw, name in targets.items():
+            label = name or dialog_names.get(raw) or CLUB_NAMES.get(raw) or str(raw)
             try:
                 ent = _entities.get(raw)
                 if ent is None:
+                    if raw in CLUB_IDS and dialog_names:
+                        # Dialogs loaded fine but this club isn't in them:
+                        # user likely left / never joined. Say so plainly
+                        # instead of a mysterious failure.
+                        missing.append(f"{label}({raw})")
+                        log.warning("TG 补抓：对话列表中未找到俱乐部群 %s(%s)，"
+                                    "可能未加入", label, raw)
+                        continue
                     from telethon.tl.types import PeerChannel
                     ent = await _client.get_entity(PeerChannel(raw))
                     _entities[raw] = ent
-                if not name:
-                    name = getattr(ent, "title", None) or str(raw)
+                name = _ent_name(ent, label)
                 async for msg in _client.iter_messages(ent, limit=limit_per_chat):
                     if msg.date and msg.date.timestamp() < cutoff:
                         break
                     if await _ingest(raw, name, msg.text or "", msg.id, msg.date):
                         new += 1
             except Exception as e:
-                errors += 1
-                log.warning("TG 补抓会话 %s 失败: %s", raw, e)
-        err = f"{errors} 个会话补抓失败" if errors and not new else ""
-        return new, err
+                failures.append(f"{label}({raw})：{_short_reason(e)}")
+                log.warning("TG 补抓会话 %s(%s) 失败: %s", label, raw, e)
+        notes = []
+        if failures:
+            notes.append(f"{len(failures)} 个会话补抓失败："
+                         + "；".join(failures))
+        if missing:
+            notes.append("未在对话列表中找到 " + "、".join(missing)
+                         + "，可能未加入该群（实时监听不受影响）")
+            state.set_status(
+                "tg", "已连接",
+                f"监听 Crypto 文件夹 {len(_chats)} 个会话；"
+                "未找到俱乐部群 " + "、".join(missing) + "，可能未加入")
+        return new, "；".join(notes)
 
 
 async def shutdown():
