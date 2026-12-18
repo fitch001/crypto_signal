@@ -645,7 +645,7 @@ function renderOverview(){
   $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
  const wmSt=STATUS.webmon||{};
  const wmFresh=wmSt.last_seen&&(Date.now()/1000-wmSt.last_seen<90);
- $('st-webmon-d').textContent=(wmFresh?'已连接':(wmSt.state||'未连接'))
+ $('st-webmon-d').textContent=(wmFresh?'已连接':(wmSt.last_seen?'心跳过期':'未连接'))
   +(wmSt.received?' · 已收 '+wmSt.received+' 条':'');
  const feedRows=['币安','欧易','Bitget'].map(src=>{
   const st=(STATUS.feeds||{})[src]||{};const ok=st.state=='已连接';
@@ -666,7 +666,7 @@ function renderOverview(){
  +(()=>{const st=STATUS.webmon||{};
    const fresh=st.last_seen&&(Date.now()/1000-st.last_seen<90);
    return `<tr><td>SafeXTM 网页监控</td>
-   <td><span class="tag ${fresh?'good':'bad'}">${esc(fresh?'已连接':(st.state||'未连接'))}</span>
+   <td><span class="tag ${fresh?'good':'bad'}">${esc(fresh?'已连接':(st.last_seen?'心跳过期':'未连接'))}</span>
    ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
    <td style="color:#8a94a6;width:180px">${st.last_seen?'心跳 '+ago(st.last_seen)+' · 已收 '+(st.received||0)+' 条':'等浏览器脚本心跳'}</td></tr>`;})()
  +feedRows;
@@ -710,7 +710,7 @@ async function refresh(){
  const wm=STATUS.webmon||{};const pw=$('pill-webmon');
  if(pw){const fresh=wm.last_seen&&(Date.now()/1000-wm.last_seen<90);
   pw.className='pill '+(fresh?'ok':'bad');
-  pw.innerHTML=`<i></i>SafeXTM网页 ${esc(fresh?'已连接':(wm.state||'未连接'))}`;
+  pw.innerHTML=`<i></i>SafeXTM网页 ${esc(fresh?'已连接':(wm.last_seen?'心跳过期':'未连接'))}`;
   pw.title=wm.detail||'';}
  const rec=STATUS.recognizer||{};
  const pr=$('pill-recognizer');
@@ -882,7 +882,7 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
  else $('msg').textContent='连接失败：'+(r.error||'');}
 /* ===== 自建实时图表（lightweight-charts 本地库 + 交易所 K 线直连） ===== */
 let CHART={coin:'BTC',source:'币安',interval:'15m',inited:false,chart:null,
- series:{},candles:[],signal:null,lines:[],loading:false,lastLoad:0,symbol:'',
+ series:{},candles:[],signal:null,lines:[],loading:false,pending:false,lastLoad:0,symbol:'',
  macdChart:null,macdSeries:{},_syncing:false,_follow:true};
 const INTERVALS=[['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1d','1d']];
 const INTERVAL_SECS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
@@ -1014,7 +1014,7 @@ function chartCoins(){ /* 前两项固定 BTC/ETH，其后看板币种去重（�
  board.forEach((src,coin)=>{if(coin!='BTC'&&coin!='ETH')out.push([coin,src]);});
  return out;}
 function renderChartOptions(){
- const sel=$('chart-coin');const coins=chartCoins();
+ const sel=$('chart-coin');if(document.activeElement===sel)return;const coins=chartCoins();
  if(!coins.some(([c])=>c==CHART.coin))coins.push([CHART.coin,CHART.source]);
  sel.innerHTML=coins.map(([c,src])=>
   `<option value="${esc(c)}|${esc(src)}">${esc(c)}（${esc(src)}）</option>`).join('');
@@ -1329,25 +1329,29 @@ function chartBackToLatest(){
   {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
  syncMacdRange();}
 async function loadChart(silent){
- if(!ensureChart()||CHART.loading)return;
+ if(!ensureChart())return;
+ if(CHART.loading){CHART.pending=true;return;}  // 加载中切换币种/周期:排队,加载完立刻按新选择重拉
  CHART.loading=true;
+ const reqCoin=CHART.coin,reqSource=CHART.source,reqInterval=CHART.interval;
  $('chart-source').value=CHART.source;
  if(!silent)chartHint('K 线加载中…（直连'+esc(CHART.source)+'合约接口）',false);
  /* 行情流额外订阅图表币种，tick 逐秒更新当前 K 线 */
  fetch('/api/chart-watch',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({coin:CHART.coin,source:CHART.source})}).catch(()=>{});
  try{
-  const r=await fetch('/api/klines?coin='+encodeURIComponent(CHART.coin)
-   +'&source='+encodeURIComponent(CHART.source)
-   +'&interval='+encodeURIComponent(CHART.interval));
+  const r=await fetch('/api/klines?coin='+encodeURIComponent(reqCoin)
+   +'&source='+encodeURIComponent(reqSource)
+   +'&interval='+encodeURIComponent(reqInterval));
   const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.candles||!d.candles.length)
    throw new Error(d.error||('HTTP '+r.status));
+  if(reqCoin!=CHART.coin||reqInterval!=CHART.interval){CHART.pending=true;throw new Error('__stale__');}
   const keepRange=silent&&CHART.chart?
    CHART.chart.timeScale().getVisibleLogicalRange():null;
   CHART.candles=d.candles;CHART.symbol=d.symbol||'';
+  let fallbackHint='';
   if(d.source&&d.source!=CHART.source){CHART.source=d.source;$('chart-source').value=d.source;
-   chartHint('指定交易所 K 线没拉到，已自动换'+esc(d.source)+'显示',false);}
+   fallbackHint='指定交易所 K 线没拉到，已自动换'+esc(d.source)+'显示';}
   $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
   setSeriesData();drawSignalLines();applyStudyVisibility();
   if(!silent){CHART._follow=true;
@@ -1359,12 +1363,13 @@ async function loadChart(silent){
    {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
   syncMacdRange();
   CHART.lastLoad=Date.now();
-  chartHint('',false);
+  chartHint(fallbackHint,false);
  }catch(e){
-  if(!silent)chartHint('图表数据没拉到：'+esc(e.message||e)+
+  if(e.message!='__stale__'&&!silent&&reqCoin==CHART.coin)chartHint('图表数据没拉到：'+esc(e.message||e)+
    '<br>检查网络/代理是否放行'+esc(CHART.source)+'域名，或换一家交易所重试。',true);
  }
- CHART.loading=false;}
+ CHART.loading=false;
+ if(CHART.pending){CHART.pending=false;loadChart();}}
 function onChartTick(source,ticks){
  /* 行情流 tick 逐秒更新当前 K 线（新周期自动开新根） */
  if(VIEW!='chart'||!CHART.chart||!CHART.candles.length)return;
