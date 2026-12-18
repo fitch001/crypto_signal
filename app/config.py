@@ -56,7 +56,9 @@ DEFAULTS = {
     "tg_phone": "",
     "kol_email": "",
     "kol_password": "",
-    "kol_cookie": "",           # manual fallback: paste observatory_session cookie value
+    "kol_cookie": "",           # 自动登录写回 / 手动粘贴 observatory_session
+    "kol_cookie_source": "",    # auto=自动登录 / manual=手动粘贴
+    "kol_last_login_at": None,  # 最近一次自动登录成功时间戳
     "kol_poll_secs": 30,
     "llm_base_url": "",         # e.g. https://api.deepseek.com/v1
     "llm_api_key": "",

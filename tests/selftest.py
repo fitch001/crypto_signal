@@ -1471,7 +1471,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.17", state.VERSION
+assert state.VERSION == "4.18", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1567,4 +1567,87 @@ assert db.insert({"id": "tg:old:1", "source": "tg", "source_name": "测试",
 assert "tg:old:1" not in [x["id"] for x in db.board()]
 db.dismiss("tg:old:1")
 print("v4.17 entry-state badge + filter ok")
+
+# v4.18: 观潮自动登录 (动态发现路径/取 cookie/401 续期/退避/手动兜底)
+assert kol.discover_paths(
+    ["fetch('/api/quant/auth/login')", '<form action="/auth/signin">',
+     "x='/api/v1/auth/logout'"]) == ["/api/quant/auth/login", "/auth/signin"]
+_kol_posts = []
+def _mock_kol(request):
+    path = request.url.path
+    if path == "/":
+        return _httpx.Response(200, text='<script src="/assets/app.js"></script>')
+    if path == "/login":
+        return _httpx.Response(404, text="no")
+    if path == "/assets/app.js":
+        return _httpx.Response(200, text="fetch('/api/quant/auth/login',{method:'POST'})")
+    if path == "/api/quant/auth/login":
+        _kol_posts.append(path)
+        body = json.loads(request.content or b"{}")
+        if body.get("email") == "a@b.c" and body.get("password") == "pw":
+            return _httpx.Response(200, json={"ok": True}, headers={
+                "set-cookie": "observatory_session=abc123; Path=/; HttpOnly"})
+        return _httpx.Response(401, json={"detail": "bad"})
+    if path == "/api/v1/auth/me":
+        cookie = request.headers.get("cookie", "")
+        if "observatory_session=abc123" in cookie or \
+                "observatory_session=manual123" in cookie:
+            return _httpx.Response(200, json={"nickname": "红烧海豹头"})
+        return _httpx.Response(401, json={})
+    if path == "/api/v1/signals":
+        if "observatory_session=abc123" in request.headers.get("cookie", ""):
+            return _httpx.Response(200, json=[])
+        return _httpx.Response(401, json={})
+    return _httpx.Response(404, json={})
+_kol_transport = _httpx.MockTransport(_mock_kol)
+_saved_cfg = {}
+_orig_save = config.save
+config.save = lambda updates: _saved_cfg.update(updates)
+try:
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    _cfg_kol = {"kol_email": "a@b.c", "kol_password": "pw",
+                "kol_cookie": "", "proxy": ""}
+    assert asyncio.run(kol.login(_cfg_kol, transport=_kol_transport,
+                                 force=True))
+    assert kol._cookie == "observatory_session=abc123"
+    assert _saved_cfg["kol_cookie_source"] == "auto"
+    assert _saved_cfg["kol_last_login_at"] > 0
+    _info = kol.login_info()
+    assert _info["ok"] and _info["nickname"] == "红烧海豹头"
+    assert _info["cookie_source"] == "auto"
+    # 401 自动续期: cookie 过期 -> poll 内重新登录后重试成功
+    kol._cookie = "observatory_session=expired"; kol._last_auto_attempt = 0
+    async def _noop(_sid):
+        pass
+    assert asyncio.run(kol.poll_once(_cfg_kol, _noop,
+                                     transport=_kol_transport)) == 0
+    assert kol._cookie == "observatory_session=abc123"
+    assert state.status["kol"]["state"] == "已连接"
+    # 退避: 非 force 且刚尝试过 -> 不再打登录接口
+    kol._cookie = ""; kol._last_auto_attempt = time.monotonic()
+    _before = len(_kol_posts)
+    assert not asyncio.run(kol.login(_cfg_kol, transport=_kol_transport))
+    assert len(_kol_posts) == _before
+    # 手动 cookie 兜底 (无账密)
+    kol._cookie = ""
+    assert asyncio.run(kol.login(
+        {"kol_email": "", "kol_password": "", "kol_cookie": "manual123",
+         "proxy": ""}, transport=_kol_transport))
+    assert state.status["kol"]["cookie_source"] == "manual"
+    # 自动失败诊断: 路径与状态码进 diag, 不含密码
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    assert not asyncio.run(kol.login(
+        {"kol_email": "a@b.c", "kol_password": "wrong", "kol_cookie": "",
+         "proxy": ""}, transport=_kol_transport, force=True))
+    _diag = kol.login_info()["diag"]
+    assert "/api/quant/auth/login" in _diag and "401" in _diag
+    assert "wrong" not in _diag
+    assert "请检查账密或手动粘贴 cookie" in state.status["kol"]["detail"]
+finally:
+    config.save = _orig_save
+    kol._cookie = ""; kol._last_auto_attempt = 0
+for _hook18 in ("测试登录", "kol-login-status", "kol-login-diag",
+                "kolLoginStatusText", "当前 cookie 来源", "自动登录"):
+    assert _hook18 in _html10, _hook18
+print("v4.18 kol auto-login ok")
 print("ALL SELFTESTS PASSED")

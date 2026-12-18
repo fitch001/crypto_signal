@@ -501,6 +501,10 @@ async def get_settings():
 async def save_settings(request: Request):
     body = await request.json()
     body = {k: v for k, v in body.items() if v != "********"}
+    # 用户在设置页手动改了观潮 cookie -> 来源标记手动 (自动登录写回不走这里)
+    if body.get("kol_cookie") and \
+            body["kol_cookie"] != config.load().get("kol_cookie"):
+        body["kol_cookie_source"] = "manual"
     config.save(body)
     _sync_recognizer()
     state.broadcast("refresh", {})
@@ -539,5 +543,7 @@ async def tg_sign_in(request: Request):
 
 @app.post("/api/kol/login")
 async def kol_login():
-    ok = await kol.login(config.load())
-    return {"ok": ok, "status": state.status["kol"]}
+    # 设置页「测试登录」: 强制走一次自动登录 (不受续期退避限制),
+    # 回显昵称 / cookie 来源 / 诊断摘要 (尝试路径与状态码)。
+    await kol.login(config.load(), force=True)
+    return kol.login_info()

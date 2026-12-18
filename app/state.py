@@ -1,12 +1,14 @@
 """Runtime status + SSE broadcast + monitor pause switch + TG diagnostics."""
 import asyncio, time
 
-VERSION = "4.17"
+VERSION = "4.18"
 
 status = {
     "version": VERSION,
     "tg": {"state": "未登录", "detail": "", "last_signal": None},
-    "kol": {"state": "未登录", "detail": "", "last_signal": None},
+    "kol": {"state": "未登录", "detail": "", "last_signal": None,
+            "cookie_source": "", "last_login_at": None, "nickname": "",
+            "diag": ""},
     # 三家行情流（WebSocket 最新价）；某家断开时该家币种 20 秒 REST 兜底
     "feeds": {src: {"state": "待订阅", "detail": "", "symbols": 0,
                     "connected": False}

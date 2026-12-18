@@ -367,10 +367,12 @@ textarea{min-height:150px;line-height:1.6}
       <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
       <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
       <label>预筛拒绝日志</label><select id="tg_debug_log"><option value="false">关</option><option value="true">开（被拒候选写 app.log 排查漏信号）</option></select>
-      <div class="sec">观潮 KOL</div>
-      <label>邮箱</label><input id="kol_email">
-      <label>密码</label><input id="kol_password" type="password">
-      <label>Cookie（备用）</label><div class="row"><input id="kol_cookie" placeholder="接口登录失败时粘 observatory_session 值"><button class="btn ghost small" onclick="kolLogin()">登录观潮</button></div>
+      <div class="sec">观潮 KOL（自动登录）</div>
+      <label>邮箱</label><input id="kol_email" placeholder="填邮箱密码后点测试登录，过期自动续期">
+      <label>密码</label><div class="row"><input id="kol_password" type="password"><button class="btn ghost small" onclick="kolLogin()">测试登录</button></div>
+      <div class="hint" id="kol-login-status">填好邮箱密码点「测试登录」；成功后 cookie 自动保存，会话过期自动重新登录。</div>
+      <label>Cookie（备用）</label><input id="kol_cookie" placeholder="自动登录失败时粘 observatory_session 值（手动兜底）">
+      <div class="hint" id="kol-login-diag" style="white-space:pre-wrap"></div>
       <label>轮询间隔（秒）</label><input id="kol_poll_secs" type="number" min="10">
       <div class="sec">代理（币安/TG/观潮/大模型共用）</div>
       <label>本地代理</label><input id="proxy" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，留空直连">
@@ -774,7 +776,9 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('llm_auto_analyze').value=String(c.llm_auto_analyze);$('lan_enabled').value=String(c.lan_enabled);
  $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
- $('tg_debug_log').value=String(!!c.tg_debug_log);}
+ $('tg_debug_log').value=String(!!c.tg_debug_log);
+ const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
+  ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.kol_poll_secs=+o.kol_poll_secs||30;o.port=+o.port||8765;o.log_retention_days=Math.max(1,+o.log_retention_days||7);
  o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
@@ -788,8 +792,16 @@ async function tgSendCode(){await saveSettings();const r=await(await fetch('/api
 async function tgSignIn(){const r=await(await fetch('/api/tg/sign_in',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({code:$('tg_code').value,password:$('tg_pwd').value})})).json();
  $('msg').textContent=r.ok?'TG 登录成功，开始监听':r.need_password?'需要填两步验证密码再点登录':('失败：'+(r.error||''));refresh();}
-async function kolLogin(){await saveSettings();const r=await(await fetch('/api/kol/login',{method:'POST'})).json();
- $('msg').textContent=r.ok?'观潮登录成功':('观潮登录未成功：'+(r.status?.detail||''));refresh();}
+function kolLoginStatusText(src,at,nick){
+ const srcTxt=src=='auto'?'自动登录':src=='manual'?'手动粘贴':'未知';
+ const atTxt=at?new Date(at*1000).toLocaleString():'—';
+ return '当前 cookie 来源：'+srcTxt+' · 最近登录：'+atTxt+(nick?' · 账号：'+nick:'');}
+async function kolLogin(){await saveSettings();$('msg').textContent='观潮测试登录中…';
+ const r=await(await fetch('/api/kol/login',{method:'POST'})).json();
+ $('msg').textContent=r.ok?('观潮登录成功'+(r.nickname?'：'+r.nickname:'')):('观潮登录失败，请检查账密或手动粘贴 cookie');
+ const ks=$('kol-login-status');if(ks)ks.textContent=kolLoginStatusText(r.cookie_source,r.last_login_at,r.nickname);
+ const kd=$('kol-login-diag');if(kd)kd.textContent=r.ok?'':('诊断（尝试路径与状态码，可截图/复制发回定位）：\n'+(r.diag||'无'));
+ loadSettings();refresh();}
 async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/test',{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify(o)})).json();
  if(r.ok){$('models').innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join('');
