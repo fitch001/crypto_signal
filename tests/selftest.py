@@ -1431,4 +1431,10 @@ _lib = open(os.path.join(os.path.dirname(os.path.dirname(
     encoding="utf-8", errors="ignore").read(400)
 assert "v5.0.8" in _lib, _lib[:200]
 print("v4.14 free two-axis drag hooks ok")
+# v4.15: Y 轴滚轮缩放 (价格轴滚轮 / Ctrl+滚轮, 主副图独立)
+for _hook15 in ("initYZoom", "chart-ops-hint", "ctrlKey", "shiftKey",
+                "capture:true", "coordinateToPrice", "缩放价格"):
+    assert _hook15 in _html10, _hook15
+assert _html10.count("initYZoom(box,()") == 2
+print("v4.15 Y-axis wheel zoom hooks ok")
 print("ALL SELFTESTS PASSED")

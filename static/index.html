@@ -342,7 +342,8 @@ textarea{min-height:150px;line-height:1.6}
         <div id="macd-wrap"><div id="macd-box"></div><div id="macd-legend"></div></div>
         <div id="chart-hint"></div>
       </div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮以光标为中心缩放、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
+      <div id="chart-ops-hint" style="color:#7d8da3;font-size:12px;margin-top:6px">操作：滚轮缩放时间 · 价格轴上滚轮或 Ctrl+滚轮缩放价格 · 拖拽平移 · 双击复位</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标布林带(20/2)、EMA65、EMA144、成交量、MACD(12,26,9) 副图，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮缩放时间、价格轴上滚轮或 Ctrl/Shift+滚轮缩放价格（Y 轴）、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。指标计算接入 technicalindicators 库（本地打包）：布林带/MACD 用库实现（已与手写标准公式逐值核对，尾部一致），EMA65/144 因库版种子口径不同保留手写。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -930,6 +931,38 @@ function initFreeDrag(box,getChart,getSeries){
   drag=null;box.classList.remove('dragging');}};
  box.addEventListener('pointerup',end);
  box.addEventListener('pointercancel',end);}
+/* Y 轴缩放 (v4.15): 原生滚轮只缩放时间 (X 轴)。价格轴区域滚轮、
+   或 Ctrl/Shift+滚轮在任意位置, 改为以光标对应价格为中心缩放
+   价格区间 (Y 轴), 捕获阶段拦截防原生 X 缩放叠加; 主图/MACD
+   各自独立。缩放后脱离自适应, 回到最新/双击恢复。 */
+function initYZoom(box,getSeries){
+ if(!box||box._yZoom)return;box._yZoom=true;
+ box.addEventListener('wheel',ev=>{
+  const series=getSeries();if(!series)return;
+  const rect=box.getBoundingClientRect();
+  let axisW=64;try{axisW=series.priceScale().width()||64;}catch(e){}
+  const x=ev.clientX-rect.left,y=ev.clientY-rect.top;
+  const onAxis=x>rect.width-axisW&&y<=rect.height-30;
+  if(!onAxis&&!ev.ctrlKey&&!ev.shiftKey)return; /* 普通滚轮=X 缩放 */
+  const paneH=Math.max(1,rect.height-30);
+  const ps=series.priceScale();
+  let pr=null;try{pr=ps.getVisibleRange&&ps.getVisibleRange();}catch(e){}
+  if(!pr||!(pr.to>pr.from)){
+   const top=series.coordinateToPrice(0),bot=series.coordinateToPrice(paneH);
+   if(top==null||bot==null)return;
+   pr={from:Math.min(top,bot),to:Math.max(top,bot)};}
+  let center=series.coordinateToPrice(Math.min(Math.max(y,0),paneH));
+  if(center==null||!isFinite(center))center=(pr.from+pr.to)/2;
+  let dy=ev.deltaY;
+  if(ev.deltaMode==1)dy*=16;else if(ev.deltaMode==2)dy*=paneH;
+  if(!dy)return;
+  const f=Math.min(2,Math.max(0.5,Math.exp(dy*0.0015))); /* 下滚放大区间 */
+  const from=center-(center-pr.from)*f,to=center+(pr.to-center)*f;
+  if(!(to>from))return;
+  ev.preventDefault();ev.stopPropagation();
+  try{if(ps.setAutoScale)ps.setAutoScale(false);
+   ps.setVisibleRange({from,to});}catch(e){}
+ },{capture:true,passive:false});}
 function ensureChart(){
  if(CHART.chart)return true;
  if(typeof LightweightCharts=='undefined'){
@@ -975,6 +1008,7 @@ function ensureChart(){
  applyStudyVisibility();
  box.addEventListener('dblclick',()=>chartBackToLatest());
  initFreeDrag(box,()=>CHART.chart,()=>CHART.series.cs);
+ initYZoom(box,()=>CHART.series.cs);
  return true;}
 /* MACD 副图: lightweight-charts v4 无 panes, 用第二张图与主图同步
    时间轴缩放/滚动与十字线; 信号线只画主图, 不进副图。 */
@@ -1008,7 +1042,9 @@ function ensureMacdChart(){
   try{CHART.chart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   CHART._syncing=false;});
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,false));
+ box.addEventListener('dblclick',()=>chartBackToLatest());
  initFreeDrag(box,()=>CHART.macdChart,()=>CHART.macdSeries.dif);
+ initYZoom(box,()=>CHART.macdSeries.dif);
  return true;}
 function syncCrosshair(param,fromMain){
  const target=fromMain?CHART.macdChart:CHART.chart;
