@@ -1512,7 +1512,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.25", state.VERSION
+assert state.VERSION == "4.26", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1977,7 +1977,7 @@ print("v4.22 live-event attach-to-card ok")
 from app import main as _main23
 assert _main23._webmon_allowed("汇盈社区钻石VIP分析群（二群）")
 assert _main23._webmon_allowed("汇盈社区零二-梵越老师禁言发单群")
-assert _main23._webmon_allowed("汇盈社区零二-梵越老师内部交流群")  # 临时测试白名单
+assert not _main23._webmon_allowed("汇盈社区零二-梵越老师内部交流群")
 assert not _main23._webmon_allowed("SafeXTM")
 async def _web23():
     sid = await tg.ingest_web(

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.0.0
-// @description  监控钻石VIP群与禁言发单群（2026-12-19 临时加交流群测试提取链路，测完摘除）：盯会话列表，新消息自动点开提取全文，送本地信号程序。
+// @version      1.1.0
+// @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
@@ -11,18 +11,21 @@
 (function () {
   'use strict';
   const API = 'http://127.0.0.1:8765/api/webmon';
-  const ALLOW = ['钻石VIP', '禁言发单', '交流群'];  // 交流群为临时测试
-  const DENY = [];
+  const ALLOW = ['钻石VIP', '禁言发单'];
+  const DENY = ['交流群'];
   const allowed = t => ALLOW.some(k => t.includes(k)) && !DENY.some(k => t.includes(k));
   const seen = new Set(JSON.parse(localStorage.getItem('webmon_seen_v3') || '[]'));
   const baselined = new Set(JSON.parse(localStorage.getItem('webmon_base_v3') || '[]'));
   const chatState = {};   // title -> {preview, unread}
   let queue = [], busy = false;
   const harvestedAt = {};  // title -> {text, at}
+  const maxId = JSON.parse(localStorage.getItem('webmon_maxid') || '{}');
+  const midOf = m => m.key.startsWith('mid') ? parseInt(m.key.slice(3), 10) || 0 : 0;
 
   function save() {
     localStorage.setItem('webmon_seen_v3', JSON.stringify([...seen].slice(-3000)));
     localStorage.setItem('webmon_base_v3', JSON.stringify([...baselined]));
+    localStorage.setItem('webmon_maxid', JSON.stringify(maxId));
   }
   function post(path, data) {
     return new Promise(res => {
@@ -106,18 +109,21 @@
     if (!msgs.length) return;
     if (!baselined.has(chat)) {
       // 首次打开：已有消息只记基线不发送；若因未读触发，补发最后 sendLast 条
-      const want = chat.includes('交流群') ? Math.max(sendLast, 3) : sendLast;
+      const want = sendLast;
       const tail = want > 0 ? msgs.slice(-Math.min(want, 10)) : [];
       msgs.forEach(m => seen.add(m.key));
+      maxId[chat] = Math.max(maxId[chat] || 0, ...msgs.map(midOf));
       baselined.add(chat); save();
       let ins = null;
       if (tail.length) { console.log('[webmon] 准备补发', chat, tail.length, '条'); const r = await post('/messages', { chat, messages: tail }); console.log('[webmon] 补发返回', r.status, r.body); ins = r.body && r.body.inserted; }
       console.log('[webmon] 基线', chat, msgs.length, '补发', tail.length, '入库', ins);
       return;
     }
-    const fresh = msgs.filter(m => !seen.has(m.key));
+    const fresh = msgs.filter(m => !seen.has(m.key) &&
+      (!midOf(m) || !maxId[chat] || midOf(m) > maxId[chat]));
     if (!fresh.length) return;
-    fresh.forEach(m => seen.add(m.key)); save();
+    fresh.forEach(m => seen.add(m.key));
+    maxId[chat] = Math.max(maxId[chat] || 0, ...fresh.map(midOf)); save();
     console.log('[webmon] 准备发送', chat, fresh.length, '条');
     const r = await post('/messages', { chat, messages: fresh });
     console.log('[webmon] 新消息', chat, fresh.length, '送达状态', r.status, '入库', r.body && r.body.inserted);
@@ -161,7 +167,7 @@
       chatState[c.title] = { text: c.text, unread: c.unread };
       if (openChatTitle() === c.title) {
         harvest(c.title, 0);           // 正在打开的群：直接提取新消息
-      } else if ((c.unread > 0 || changed || (c.title.includes('交流群') && !baselined.has(c.title))) &&
+      } else if ((c.unread > 0 || changed) &&
                  !(harvestedAt[c.title] && harvestedAt[c.title].text === c.text &&
                    Date.now() - harvestedAt[c.title].at < 120000)) {
         if (!queue.some(q => q.title === c.title)) queue.push({ title: c.title, unread: c.unread });

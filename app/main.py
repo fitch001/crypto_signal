@@ -558,9 +558,9 @@ async def kol_login():
 
 
 # ---- SafeXTM 网页监控接入（浏览器脚本 -> 本地程序）----
-# 2026-12-19 临时测试：交流群加入白名单验证提取链路，测完摘除恢复两群
-WEBMON_ALLOW = ("钻石VIP", "禁言发单", "交流群")
-WEBMON_DENY = ()
+# 只监控钻石VIP+禁言发单两群，交流群不碰（2026-12-19 临时测试已摘除）
+WEBMON_ALLOW = ("钻石VIP", "禁言发单")
+WEBMON_DENY = ("交流群",)
 
 
 def _webmon_allowed(chat):
