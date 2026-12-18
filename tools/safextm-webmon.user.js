@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.2.0
+// @version      0.3.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -119,8 +119,11 @@
       const it = chatItems().find(c => c.title === title);
       if (!it) continue;
       if (openChatTitle() !== title) {
+        console.log('[webmon] 点开', title, it.peer);
         it.item.click();
-        await new Promise(r => setTimeout(r, 1500));
+        if (it.peer && location.hash !== it.peer) location.hash = it.peer;
+        await new Promise(r => setTimeout(r, 1800));
+        console.log('[webmon] 点开后当前群', openChatTitle() || '(未识别)');
       }
       await harvest(title, unread || 0);
     }
@@ -128,7 +131,10 @@
   }
 
   function scan() {
-    for (const c of chatItems()) {
+    const items = chatItems();
+    console.log('[webmon] 扫描', items.map(c => c.title + ' 未读' + c.unread).join(' / ') || '未找到白名单群',
+                '| 当前打开', openChatTitle() || '(无)');
+    for (const c of items) {
       const prev = chatState[c.title] || {};
       const changed = prev.text !== undefined && prev.text !== c.text;
       chatState[c.title] = { text: c.text, unread: c.unread };
