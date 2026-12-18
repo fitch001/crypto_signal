@@ -199,10 +199,10 @@ class FakeClient:
     async def get_entity(self, peer):
         raise ValueError("Could not find the input entity for PeerChannel")
     async def iter_dialogs(self, limit=None, archived=False):
-        # Simulate: the two 汇盈 clubs are ARCHIVED (absent from main list),
+        # Simulate: 汇盈新群 is ARCHIVED (absent from main list),
         # 极客俱乐部 is in the main list.
         for cid in sorted(self.dialog_club_ids):
-            is_archived = cid in (2158856702, 3938375331)
+            is_archived = cid in (6087108316,)
             if is_archived == bool(archived):
                 yield FakeDialog(FakeEnt(cid, tg.CLUB_NAMES[cid]))
         if not archived:
@@ -240,13 +240,13 @@ async def catchup_checks():
         new, err = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    # 1 folder + 3 clubs x (history + pinned) = 7 new; archived clubs found
-    assert new == 7 and err == "", (new, err)
+    # 1 folder + 2 clubs x (history + pinned) = 5 new; archived club found
+    assert new == 5 and err == "", (new, err)
     dg = state.status["tg_diag"]
-    assert dg["dialogs_archived"] == 2 and len(dg["club_found"]) == 3, dg
-    assert dg["inserted"] >= 7 and dg["prefilter_pass"] >= 7, dg
+    assert dg["dialogs_archived"] == 1 and len(dg["club_found"]) == 2, dg
+    assert dg["inserted"] >= 5 and dg["prefilter_pass"] >= 5, dg
     board_ids = [x["id"] for x in db.board()]
-    assert any(i.startswith("tg:3938375331:") for i in board_ids), board_ids
+    assert any(i.startswith("tg:6087108316:") for i in board_ids), board_ids
     tg._folder_chats = lambda client: _empty()
     try:
         new2, _ = await tg.catch_up()
@@ -255,28 +255,28 @@ async def catchup_checks():
     assert new2 == 0, new2
     # club missing from dialog list -> explicit 未加入 note, others still work
     tg._entities.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群")
-    tg._client = FakeClient(dialog_club_ids={1376870783, 2158856702},
+    tg._client = FakeClient(dialog_club_ids={1376870783},
                             msg_id=201)
     tg._folder_chats = lambda client: _empty()
     try:
         new3, err3 = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    assert new3 == 5, (new3, err3)          # folder + 2 clubs x2
-    assert "仍未找到俱乐部群" in err3 and "3938375331" in err3 \
+    assert new3 == 3, (new3, err3)          # folder + 1 club x2
+    assert "仍未找到俱乐部群" in err3 and "6087108316" in err3 \
         and "已查对话列表" in err3 and "含归档" in err3, err3
     assert "补抓失败" not in err3, err3
     # history pull failure -> failure detail carries chat name + reason
     tg._entities.clear(); tg._entities[999] = FakeEnt(999, "测试文件夹群")
-    tg._client = FakeClient(fail_ids={2158856702}, msg_id=301)
+    tg._client = FakeClient(fail_ids={6087108316}, msg_id=301)
     tg._folder_chats = lambda client: _empty()
     try:
         new4, err4 = await tg.catch_up()
     finally:
         tg._folder_chats = orig
-    assert new4 == 5, (new4, err4)          # folder + 2 ok clubs x2
-    assert "1 个会话补抓失败" in err4 and "汇盈俱乐部行情学习群" in err4 \
-        and "2158856702" in err4 and "history pull exploded" in err4, err4
+    assert new4 == 3, (new4, err4)          # folder + 1 ok club x2
+    assert "1 个会话补抓失败" in err4 and "币圈行情学习群" in err4 \
+        and "6087108316" in err4 and "history pull exploded" in err4, err4
     tg._client = None
 asyncio.run(catchup_checks())
 print("tg catch-up ok")

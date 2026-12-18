@@ -10,10 +10,11 @@ from .parser import candidate_reason, parse
 
 log = logging.getLogger("signal-app.tg")
 
-CLUB_IDS = {1376870783, 2158856702, 3938375331}
+# 汇盈旧群 2158856702/3938375331 已迁移废弃（2026-12-18 实证：账号已被
+# 移出、解析返回私有无权访问），新群为「币圈行情学习群」6087108316。
+CLUB_IDS = {1376870783, 6087108316}
 CLUB_NAMES = {1376870783: "极客俱乐部合约交流群",
-              2158856702: "汇盈俱乐部行情学习群",
-              3938375331: "汇盈俱乐部（行情交流群）"}
+              6087108316: "币圈行情学习群（汇盈新群）"}
 SESSION = os.path.join(DATA, "tg_session")
 _client = None
 _pending = {}   # login flow state
@@ -374,7 +375,7 @@ async def run(on_new):
                 continue
             _chats.update(await _folder_chats(_client))
             state.set_status("tg", "已连接",
-                             f"监听 Crypto 文件夹 {len(_chats)} 个会话 + 3 个俱乐部群")
+                             f"监听 Crypto 文件夹 {len(_chats)} 个会话 + 2 个俱乐部群")
 
             async def refresh():
                 while True:
