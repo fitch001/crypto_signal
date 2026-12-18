@@ -474,7 +474,39 @@ async def semantic_checks():
 asyncio.run(semantic_checks())
 print("ai semantic recognize ok")
 
-# 10) copy-coin icon present in page
+# 10) one-click clear: board empties, dedupe keeps old signals off,
+#     chats go with their signals, new signals still board
+from app import main as app_main
+now = time.time()
+assert db.insert({"id": "tg:clear:1", "source": "tg", "source_name": "测试群",
+                  "coin": "BTC", "direction": "long", "entry": [45000],
+                  "signal_time": now})
+assert db.insert({"id": "kol:clear:1", "source": "kol", "source_name": "某KOL",
+                  "coin": "ETH", "direction": "short", "entry": [1500],
+                  "signal_time": now})
+db.chat_add("tg:clear:1", "user", "这单能追吗？")
+before = [s["id"] for s in db.board()]
+assert "tg:clear:1" in before and "kol:clear:1" in before, before
+resp = asyncio.run(app_main.clear_board())
+assert resp["ok"] and resp["cleared"] == len(before), resp
+assert db.board() == [], db.board()
+assert db.chat_list("tg:clear:1") == []          # no orphan chats
+# dedupe: catch-up/polling re-seeing the same ids must not re-board them
+assert not db.insert({"id": "tg:clear:1", "source": "tg", "signal_time": now})
+assert not db.insert({"id": "kol:clear:1", "source": "kol",
+                      "signal_time": now})
+assert db.board() == []
+# genuinely new signal after clear boards as usual
+assert db.insert({"id": "tg:clear:2", "source": "tg", "source_name": "测试群",
+                  "coin": "SOL", "direction": "long", "entry": [180],
+                  "signal_time": now})
+assert [s["id"] for s in db.board()] == ["tg:clear:2"]
+# clearing an already-empty board is a no-op returning 0
+db.dismiss("tg:clear:2")
+assert db.clear_board() == 0 and db.board() == []
+print("one-click clear ok")
+
+# 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
 assert "copybtn" in html and "copyCoin" in html and "navigator.clipboard" in html
@@ -482,5 +514,7 @@ assert "notify_enabled" in html and "new_tg" in html
 assert "tg-diag" in html and "tg_debug_log" in html
 assert "llm_semantic_enabled" in html and "llm_recognize_prompt" in html
 assert "pill-recognizer" in html and "recognizer" in html
+assert "clear-btn" in html and "clearAll" in html and "/api/clear" in html
+assert "一键清空" in html and "confirm(" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

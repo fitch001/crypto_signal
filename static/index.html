@@ -28,6 +28,7 @@ a{color:#1668dc}
 .btn{background:#1668dc;color:#fff;border:1px solid #1668dc;border-radius:6px;padding:7px 16px;cursor:pointer;font-size:13.5px}
 .btn:hover{background:#0958d9}.btn:disabled{background:#a8c8f0;border-color:#a8c8f0;cursor:wait}
 .btn.ghost{background:#fff;color:#1f2329;border-color:#d9d9d9}.btn.ghost:hover{color:#1668dc;border-color:#1668dc}
+.btn.danger{background:#fff;color:#cf1322;border-color:#ffa39e}.btn.danger:hover{background:#fff1f0;color:#cf1322;border-color:#ff4d4f}
 .btn.small{padding:4px 12px;font-size:12.5px}
 #content{padding:18px 20px 40px}
 .view{display:none}.view.on{display:block}
@@ -127,6 +128,7 @@ textarea{min-height:150px;line-height:1.6}
     <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
+    <button class="btn danger" id="clear-btn" onclick="clearAll()">🗑 一键清空</button>
     <button class="btn" id="refresh-btn" onclick="manualRefresh()">⟳ 立刻刷新</button>
   </div>
   <div id="content">
@@ -361,6 +363,17 @@ async function manualRefresh(){
  }catch(e){toast('刷新失败：'+e);$('refresh-note').textContent='';}
  b.disabled=false;b.textContent='⟳ 立刻刷新';}
 async function dismiss(id){await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
+async function clearAll(){
+ if(!SIGNALS.length){toast('看板已经是空的');return;}
+ if(!confirm('确定清空当前看板全部 '+SIGNALS.length+' 条信号吗？\nTG 与观潮信号都会清掉，清掉的旧信号不会被补抓回来，新信号照常上板。'))return;
+ const b=$('clear-btn');b.disabled=true;
+ try{
+  const r=await(await fetch('/api/clear',{method:'POST'})).json();
+  if(CHAT_ID)closeChat();
+  await refresh();
+  toast('已清空 '+(r.cleared??0)+' 条信号');
+ }catch(e){toast('清空失败：'+e);}
+ b.disabled=false;}
 async function reanalyze(id){await fetch('/api/analyze/'+encodeURIComponent(id),{method:'POST'});
  toast('已提交重新分析');setTimeout(refresh,1500);}
 async function loginPrompt(){const p=prompt('请输入局域网访问密码');

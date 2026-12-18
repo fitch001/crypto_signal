@@ -78,6 +78,33 @@ def dismiss(sid, reason="manual"):
     update(sid, dismissed=1, remove_reason=reason)
 
 
+def clear_board(now=None):
+    """一键清空: soft-delete every not-yet-dismissed signal (TG + 观潮).
+
+    Rows stay in the table so dedupe (INSERT OR IGNORE on id) keeps
+    catch-up/polling from re-boarding the same old signals; genuinely new
+    signals insert as usual. AI chat rows of the cleared signals are
+    deleted with them so no orphan chats remain.
+    Returns how many signals were on the board (<12h) when cleared."""
+    now = now or time.time()
+    with _lock:
+        c = conn()
+        ids = [r[0] for r in c.execute(
+            "SELECT id FROM signals WHERE dismissed=0").fetchall()]
+        on_board = c.execute(
+            """SELECT COUNT(*) FROM signals
+               WHERE dismissed=0 AND signal_time>?""",
+            (now - 12 * 3600,)).fetchone()[0]
+        if ids:
+            c.execute(
+                """UPDATE signals SET dismissed=1, remove_reason='cleared'
+                   WHERE dismissed=0""")
+            c.executemany("DELETE FROM chats WHERE signal_id=?",
+                          [(i,) for i in ids])
+            c.commit()
+        return on_board
+
+
 def board(now=None):
     now = now or time.time()
     with _lock:

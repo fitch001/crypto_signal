@@ -181,6 +181,14 @@ async def dismiss(sid: str):
     return {"ok": True}
 
 
+@app.post("/api/clear")
+async def clear_board():
+    """一键清空看板全部信号（TG+观潮，软删除保留去重）。"""
+    cleared = db.clear_board()
+    state.broadcast("refresh", {})
+    return {"ok": True, "cleared": cleared}
+
+
 @app.post("/api/analyze/{sid:path}")
 async def analyze(sid: str):
     asyncio.create_task(analyze_signal(sid))
