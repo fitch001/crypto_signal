@@ -71,7 +71,9 @@ print("parser ok")
 # 2) binance mapping + evaluate
 assert binance.symbol_for("1000PEPE") == ("1000PEPEUSDT", 1)
 assert binance.symbol_for("PEPE") == ("1000PEPEUSDT", 1000)
-assert binance.symbol_for("XAU") == (None, 1)
+assert binance.symbol_for("XAU") == ("XAUUSDT", 1)  # TradFi perp, checked for real
+assert binance.symbol_for("NVDA") == ("NVDAUSDT", 1)
+assert binance.candidates("XAU")["欧易"] == [("XAU-USDT-SWAP", 1)]
 sig = {"direction": "long", "entry": [45000], "sl": 44000, "tp": [47500],
        "was_untriggered": 0}
 dist, verify, remove, was = binance.evaluate(sig, 46000)
@@ -574,7 +576,8 @@ print("remove infeasible ok")
 #      dynamic subscribe/unsubscribe, reconnect, empty board idle
 assert feed.desired_map([{"coin": "BTC"}, {"coin": "PEPE"},
                          {"coin": "XAU"}, {"coin": "BTC"}]) == \
-    {"BTCUSDT": [("BTC", 1, 0)], "1000PEPEUSDT": [("PEPE", 1000, 0)]}
+    {"BTCUSDT": [("BTC", 1, 0)], "1000PEPEUSDT": [("PEPE", 1000, 0)],
+     "XAUUSDT": [("XAU", 1, 0)]}  # XAU subscribes like any coin
 assert feed.streams_for({"BTCUSDT"}) == ["btcusdt@miniTicker"]
 _sm = {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
 assert feed.parse_message(
@@ -678,6 +681,8 @@ def _venue_handler(request):
     if host == "fapi.binance.com":
         if q["symbol"] == "BTCUSDT":
             return _httpx.Response(200, json={"price": "46000"})
+        if q["symbol"] == "XAUUSDT":
+            return _httpx.Response(200, json={"price": "3670.5"})
         if q["symbol"] == "1000PEPEUSDT":
             return _httpx.Response(200, json={"price": "12.5"})
         return _httpx.Response(400, json={"code": -1121,
@@ -686,6 +691,9 @@ def _venue_handler(request):
         if q["instId"] == "ONLYOKX-USDT-SWAP":
             return _httpx.Response(200, json={
                 "code": "0", "data": [{"last": "3.21"}]})
+        if q["instId"] == "NVDA-USDT-SWAP":
+            return _httpx.Response(200, json={
+                "code": "0", "data": [{"last": "181.2"}]})
         if q["instId"] == "BTC-USDT-SWAP":
             return _httpx.Response(200, json={
                 "code": "0", "data": [{"last": "99999"}]})  # must not win
@@ -697,14 +705,15 @@ def _venue_handler(request):
         return _httpx.Response(400, json={"code": "40034", "data": []})
     return _httpx.Response(404)
 _got = asyncio.run(binance.fetch_prices_with_source(
-    ["BTC", "PEPE", "ONLYOKX", "ONLYBG", "NOWHERE", "XAU"],
+    ["BTC", "PEPE", "ONLYOKX", "ONLYBG", "NOWHERE", "XAU", "NVDA"],
     transport=_httpx.MockTransport(_venue_handler)))
 assert _got["BTC"] == (46000.0, "币安"), _got          # binance priority
 assert _got["PEPE"] == (0.0125, "币安"), _got          # multiplier divided
 assert _got["ONLYOKX"] == (3.21, "欧易"), _got         # binance miss -> okx
 assert _got["ONLYBG"] == (7.65, "Bitget"), _got        # okx miss -> bitget
 assert _got["NOWHERE"] == (None, None), _got           # all miss: 无核验
-assert _got["XAU"] == (None, None), _got
+assert _got["XAU"] == (3670.5, "币安"), _got        # TradFi: binance first
+assert _got["NVDA"] == (181.2, "欧易"), _got        # binance miss -> okx
 assert ("www.okx.com", "BTC-USDT-SWAP") not in _calls  # no needless fallback
 assert binance.candidates("PEPE")["欧易"] == \
     [("PEPE-USDT-SWAP", 1), ("1000PEPE-USDT-SWAP", 1000)]

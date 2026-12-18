@@ -300,7 +300,7 @@ function card(s){
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
  <div class="levels"><span>入场 <b>${fmt(s.entry)}</b></span><span>止损 <b>${fmt(s.sl)}</b></span>
  <span>止盈 <b>${fmt(s.tp)}</b></span>
- <span class="price"><span data-source-for="${s.id}">${esc(s.price_source||'币安')}</span>现价 <b data-price-for="${s.id}">${s.price!=null?s.price:'—'}</b></span>
+ <span class="price"><span data-source-for="${s.id}">${s.price!=null?esc(s.price_source||'币安'):''}</span>现价 <b data-price-for="${s.id}">${s.price!=null?s.price:'—'}</b></span>
  <span data-dist-for="${s.id}">${dist} ${esc(s.verify||'')}</span></div>
  ${analysisHtml(s)}
  <div class="ops">
@@ -479,7 +479,7 @@ async function openChat(id){
  $('chat-title').textContent='AI 对话 · '+(s.coin||'')+' '+(s.direction=='long'?'做多':s.direction=='short'?'做空':'');
  $('chat-sig').innerHTML=
   `<b>${esc(s.source_name||'')}</b> · 入场 ${fmt(s.entry)} · 止损 ${fmt(s.sl)} · 止盈 ${fmt(s.tp)}
-   · ${esc(s.price_source||'币安')}现价 ${s.price!=null?s.price:'—'}${s.dist_pct!=null?'（距入场 '+s.dist_pct.toFixed(2)+'%）':''}
+   · ${s.price!=null?esc(s.price_source||'币安'):''}现价 ${s.price!=null?s.price:'— 无核验'}${s.dist_pct!=null?'（距入场 '+s.dist_pct.toFixed(2)+'%）':''}
    ${s.raw_text?'<div class="ctx" style="margin:8px 0 0">'+esc(s.raw_text)+'</div>':''}
    ${analysisHtml(s)}`;
  if(!d.llm_configured)
@@ -564,7 +564,7 @@ function applyPrices(){
     el.classList.add(u.price>prev?'up':'down');
     setTimeout(()=>el.classList.remove('up','down'),700);}});
   document.querySelectorAll(`[data-source-for="${CSS.escape(id)}"]`).forEach(el=>{
-   el.textContent=u.price_source||'币安';});
+   el.textContent=u.price!=null?(u.price_source||'币安'):'';});
   document.querySelectorAll(`[data-dist-for="${CSS.escape(id)}"]`).forEach(el=>{
    const d=u.dist_pct!=null?`距入场 ${u.dist_pct>0?'+':''}${u.dist_pct.toFixed(2)}%`:'';
    el.textContent=d+' '+(u.verify||'');});}

@@ -17,8 +17,10 @@ BITGET = "https://api.bitget.com"
 MULT = {"PEPE": ("1000PEPEUSDT", 1000), "SHIB": ("1000SHIBUSDT", 1000),
         "FLOKI": ("1000FLOKIUSDT", 1000), "BONK": ("1000BONKUSDT", 1000),
         "LUNC": ("1000LUNCUSDT", 1000)}
-NO_VERIFY = {"XAU", "XAG", "WTI", "NVDA", "TSLA", "AAPL", "MSFT", "AMZN",
-             "GOOGL", "META", "MU", "AMD", "COIN", "MSTR", None, ""}
+# No hardcoded exclusions: TradFi perps (XAU/XAG/WTI, NVDA/TSLA/...)
+# are listed on these venues now, so every coin is actually checked
+# 币安 -> 欧易 -> Bitget; only all-three-missing means 无核验.
+NO_VERIFY = {None, ""}
 SOURCES = ("币安", "欧易", "Bitget")
 
 
