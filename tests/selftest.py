@@ -1471,7 +1471,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.18", state.VERSION
+assert state.VERSION == "4.19", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1650,4 +1650,98 @@ for _hook18 in ("测试登录", "kol-login-status", "kol-login-diag",
                 "kolLoginStatusText", "当前 cookie 来源", "自动登录"):
     assert _hook18 in _html10, _hook18
 print("v4.18 kol auto-login ok")
+
+# v4.19: 观潮登录探测加深 (SPA bundle/chunk 深挖 + 片段诊断 + 405 变体)
+# 单元: baseURL 组合 / 模板拼接 / 字符串拼接 / chunk 引用解析
+_paths19, _frags19 = kol.scan_texts([
+    'const api=axios.create({baseURL:"/api/v2"});'
+    'api.post("/quant/auth/login",d);'
+    'fetch(`${base}/auth/signin`);const u="/api/"+"v1/auth/login";'])
+assert _paths19[0] == "/api/v2/quant/auth/login", _paths19
+assert "/auth/signin" in _paths19 and "/api/v1/auth/login" in _paths19
+assert any("login" in f for f in _frags19)
+assert kol.chunk_urls('import("assets/Login-a1b2.js")',
+                      "https://kol.zhixing.icu/assets/index-x.js") == \
+    ["https://kol.zhixing.icu/assets/Login-a1b2.js"]
+assert kol.extract_js_urls(
+    '<link rel="modulepreload" href="/assets/a.js">'
+    '<script type="module" src="/assets/main.js"></script>',
+    "https://kol.zhixing.icu/login") == [
+        "https://kol.zhixing.icu/assets/main.js",
+        "https://kol.zhixing.icu/assets/a.js"]
+# SPA 场景: 登录路径只藏在懒加载 chunk 里 (baseURL 组合), 主 bundle 无路径
+def _mock_spa(request):
+    path = request.url.path
+    if path == "/":
+        return _httpx.Response(200, text=(
+            '<link rel="modulepreload" href="/assets/vendor-1.js">'
+            '<script type="module" src="/assets/index-2.js"></script>'))
+    if path == "/login":
+        return _httpx.Response(200, text="<div id=app></div>")
+    if path == "/assets/vendor-1.js":
+        return _httpx.Response(200, text="export const x=1;")
+    if path == "/assets/index-2.js":
+        return _httpx.Response(200, text=(
+            'const routes=[{path:"/login",'
+            'component:()=>import("assets/Login-9f3.js")}];'))
+    if path == "/assets/Login-9f3.js":
+        return _httpx.Response(200, text=(
+            'const api=axios.create({baseURL:"/api/v2"});'
+            'export const go=d=>api.post("/quant/auth/login",d);'))
+    if path == "/api/v2/quant/auth/login" and request.method == "POST":
+        body = json.loads(request.content or b"{}")
+        if body.get("email") == "a@b.c" and body.get("password") == "pw":
+            return _httpx.Response(200, json={"ok": True}, headers={
+                "set-cookie": "observatory_session=spa123; Path=/; HttpOnly"})
+        return _httpx.Response(401, json={})
+    if path == "/api/v1/auth/me":
+        if "observatory_session=spa123" in request.headers.get("cookie", ""):
+            return _httpx.Response(200, json={"nickname": "红烧海豹头"})
+        return _httpx.Response(401, json={})
+    return _httpx.Response(404, json={})
+config.save = lambda updates: _saved_cfg.update(updates)
+try:
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    assert asyncio.run(kol.login(_cfg_kol,
+                                 transport=_httpx.MockTransport(_mock_spa),
+                                 force=True))
+    assert kol._cookie == "observatory_session=spa123"
+    _diag19 = kol.login_info()["diag"]
+    assert "JS 文件: 抓到 3 个" in _diag19, _diag19
+    assert "Login-9f3.js" in _diag19
+    assert "/quant/auth/login" in _diag19  # 片段原文进诊断
+    assert "pw" not in _diag19.replace("Login-9f3", "")
+    # 405 变体: /quant/api/auth/login POST 405 (Allow: GET), GET 带参才通
+    def _mock_405(request):
+        path = request.url.path
+        if path in ("/", "/login"):
+            return _httpx.Response(200, text="<div id=app></div>")
+        if path == "/quant/api/auth/login":
+            if request.method == "GET" and \
+                    request.url.params.get("email") == "a@b.c" and \
+                    request.url.params.get("password") == "pw":
+                return _httpx.Response(200, json={"ok": True}, headers={
+                    "set-cookie":
+                    "observatory_session=get123; Path=/; HttpOnly"})
+            return _httpx.Response(405, json={},
+                                   headers={"Allow": "GET"})
+        if path == "/api/v1/auth/me":
+            if "observatory_session=get123" in \
+                    request.headers.get("cookie", ""):
+                return _httpx.Response(200, json={"nickname": "红烧海豹头"})
+            return _httpx.Response(401, json={})
+        return _httpx.Response(404, json={})
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    assert asyncio.run(kol.login(_cfg_kol,
+                                 transport=_httpx.MockTransport(_mock_405),
+                                 force=True))
+    assert kol._cookie == "observatory_session=get123"
+    _diag405 = kol.login_info()["diag"]
+    assert "405 Allow: GET" in _diag405, _diag405
+    assert "GET /quant/api/auth/login (get) -> 200" in _diag405
+    assert "password=pw" not in _diag405 and " pw" not in _diag405
+finally:
+    config.save = _orig_save
+    kol._cookie = ""; kol._last_auto_attempt = 0
+print("v4.19 kol deep-discovery ok")
 print("ALL SELFTESTS PASSED")

@@ -7,8 +7,14 @@
 轮询遇 401 自动重新登录一次 (防并发 + 退避)。手动粘贴 cookie
 保留为兜底。VM 机房 IP 被 EdgeOne 拦, 真实登录只能在用户电脑验证,
 失败时尝试路径与状态码写日志 + 界面诊断摘要, 便于回传定位。
+v4.19: 用户实测 v4.18 动态发现为空 (SPA 登录接口藏在 JS bundle),
+加深探测: 全部 script/modulepreload + bundle 引用的 chunk 顺藤摸瓜
+(上限 30 个 JS), 扫字符串字面量/模板拼接/字符串拼接/baseURL 组合/
+fetch·axios 调用路径; 诊断列 JS 文件数与含 login 的路径片段原文;
+POST 返回 405 的路径再试 form/PUT/GET 变体并记录 Allow 头。
 """
 import asyncio, logging, re, time
+from collections import deque
 from datetime import datetime
 from urllib.parse import urljoin, urlparse
 import httpx
@@ -34,6 +40,20 @@ _KNOWN_PATHS = [
 _PATH_RE = re.compile(r"""['"`](/(?:api|quant|auth)[\w\-./]*(?:login|signin|sign-in)[\w\-./]*)['"`]""", re.I)
 _SCRIPT_RE = re.compile(r"""<script[^>]+src=['"]([^'"]+)['"]""", re.I)
 _FORM_RE = re.compile(r"""<form[^>]+action=['"]([^'"]+)['"]""", re.I)
+# v4.19 深挖 SPA bundle: modulepreload/任意 .js 引用、chunk 文件名、
+# 字符串/模板字面量、字符串拼接、axios baseURL、fetch/axios 调用
+_ATTR_JS_RE = re.compile(r"""(?:src|href)=['"]([^'"]+\.js(?:\?[^'"]*)?)['"]""", re.I)
+_CHUNK_RE = re.compile(r"""['"`]([^'"`\s]+\.js(?:\?[^'"`]*)?)['"`]""")
+_STR_RE = re.compile(r"""['"]([^'"\n]{1,200})['"]""")
+_TEMPLATE_RE = re.compile(r"`([^`]{1,300})`")
+_CONCAT_RE = re.compile(r"""(?:['"][^'"]*['"]\s*\+\s*){1,}['"][^'"]*['"]""")
+_BASEURL_RE = re.compile(r"""baseURL\s*[:=]\s*['"`]([^'"`]+)['"`]""")
+_CALL_RE = re.compile(
+    r"""(?:fetch|axios(?:\.\w+)?|\.post|\.get|\.put|\.request|request)"""
+    r"""\s*\(\s*['"`]([^'"`]+)['"`]""")
+MAX_JS_FILES = 30             # 深挖 JS 上限 (含 chunk)
+MAX_JS_CHARS = 3_000_000      # 单个 JS 扫描上限
+MAX_ATTEMPTS = 28             # 登录尝试上限 (含 405 变体)
 
 
 def _headers(cookie=None):
@@ -106,46 +126,223 @@ async def _me(client, cookie=None):
         return True, "", 200
 
 
-def discover_paths(html_texts):
-    """从页面/JS 源码动态发现登录接口候选路径 (去重保序)。"""
-    found = []
-    for text in html_texts:
+def _norm_candidate(raw):
+    """把源码里挖到的字符串归一化为登录接口候选路径, 不合格返回 None。"""
+    if not raw:
+        return None
+    s = re.sub(r"\$\{[^}]*\}", "", str(raw)).strip()
+    if not s or " " in s or len(s) > 200:
+        return None
+    if s.startswith(("http://", "https://")):
+        u = urlparse(s)
+        if u.netloc != urlparse(BASE).netloc:
+            return None
+        s = u.path
+    s = s.split("?")[0].split("#")[0]
+    if not s.startswith("/"):
+        s = "/" + s
+    s = re.sub(r"/{2,}", "/", s)
+    low = s.lower()
+    if any(x in low for x in ("logout", "register", ".js", ".css",
+                              ".png", ".svg", ".ico")):
+        return None
+    if not any(x in low for x in ("login", "signin", "sign-in",
+                                  "auth/token", "oauth/token")):
+        return None
+    return s
+
+
+def scan_texts(texts):
+    """扫页面/JS 源码 -> (候选路径, 含 login/signin 的片段原文)。
+
+    候选来源: form action、fetch/axios 调用、字符串拼接、模板拼接、
+    axios baseURL + 相对路径组合、裸路径字面量。按出现位置排序去重。
+    片段只来自站点源码 (不含用户账密), 供诊断回传人工定位。
+    """
+    candidates, fragments = [], []
+    for text in texts:
         if not text:
             continue
-        for m in _FORM_RE.findall(text) + _PATH_RE.findall(text):
-            path = urlparse(urljoin(BASE + "/", m)).path
-            low = path.lower()
-            if any(x in low for x in ("logout", "register", ".js", ".css")):
+        hits = []                     # (位置, 候选路径)
+        baseurls = []
+        for m in _BASEURL_RE.finditer(text):
+            b = _norm_base(m.group(1))
+            if b:
+                baseurls.append(b)
+        for regex in (_FORM_RE, _CALL_RE, _PATH_RE):
+            for m in regex.finditer(text):
+                p = _norm_candidate(m.group(1))
+                if p:
+                    hits.append((m.start(), p))
+                # baseURL + 相对登录路径组合 (如 /api/v1 + /auth/login)
+                rel = m.group(1).strip()
+                if baseurls and re.search(r"(login|signin)", rel, re.I) \
+                        and not rel.startswith(("http://", "https://")):
+                    for b in baseurls:
+                        p = _norm_candidate(b.rstrip("/") + "/"
+                                            + rel.lstrip("/"))
+                        if p:
+                            hits.append((m.start(), p))
+        for m in _CONCAT_RE.finditer(text):      # "/api/"+"auth/login"
+            joined = "".join(_STR_RE.findall(m.group(0)))
+            p = _norm_candidate(joined)
+            if p:
+                hits.append((m.start(), p))
+        for m in _TEMPLATE_RE.finditer(text):    # `${base}/auth/login`
+            raw = m.group(1)
+            if not re.search(r"(login|signin)", raw, re.I):
                 continue
-            if path not in found:
-                found.append(path)
-    return found
+            suffix = raw.rsplit("}", 1)[-1]
+            for cand in (suffix, raw):
+                p = _norm_candidate(cand)
+                if p:
+                    hits.append((m.start(), p))
+            for b in baseurls:
+                p = _norm_candidate(b.rstrip("/") + "/"
+                                    + suffix.lstrip("/"))
+                if p:
+                    hits.append((m.start(), p))
+        for m in _STR_RE.finditer(text):         # 裸相对路径 auth/login
+            s = m.group(1).strip()
+            if re.fullmatch(r"[\w\-./]*(?:login|signin|sign-in)[\w\-./]*",
+                            s, re.I) and "/" in s:
+                p = _norm_candidate(s)
+                if p:
+                    hits.append((m.start(), p))
+                for b in baseurls:
+                    p = _norm_candidate(b.rstrip("/") + "/"
+                                        + s.lstrip("/"))
+                    if p:
+                        hits.append((m.start(), p))
+        for _pos, p in sorted(hits):
+            if p not in candidates:
+                candidates.append(p)
+        for regex in (_STR_RE, _TEMPLATE_RE):
+            for m in regex.finditer(text):
+                s = m.group(1).strip()
+                if 3 <= len(s) <= 160 \
+                        and re.search(r"(login|signin)", s, re.I) \
+                        and s not in fragments:
+                    fragments.append(s)
+    return candidates, fragments[:20]
+
+
+def _norm_base(raw):
+    """axios baseURL 归一化为同域路径前缀 (如 /api/v1), 不合格 None。"""
+    s = re.sub(r"\$\{[^}]*\}", "", str(raw or "")).strip()
+    if s.startswith(("http://", "https://")):
+        u = urlparse(s)
+        if u.netloc != urlparse(BASE).netloc:
+            return None
+        s = u.path
+    if not s.startswith("/") or len(s) > 100 or " " in s:
+        return None
+    return s.rstrip("/") or None
+
+
+def discover_paths(html_texts):
+    """从页面/JS 源码动态发现登录接口候选路径 (去重保序)。"""
+    return scan_texts(html_texts)[0]
+
+
+def _same_origin(url):
+    return urlparse(url).netloc == urlparse(BASE).netloc
+
+
+def _js_priority(url):
+    name = urlparse(url).path.rsplit("/", 1)[-1].lower()
+    return 0 if any(x in name for x in
+                    ("login", "auth", "signin", "quant")) else 1
+
+
+def extract_js_urls(html, page_url):
+    """HTML 里全部 JS 引用: script src / modulepreload / assets/*.js。"""
+    out = []
+    for src in _SCRIPT_RE.findall(html) + _ATTR_JS_RE.findall(html):
+        url = urljoin(page_url, src)
+        if _same_origin(url) and url not in out:
+            out.append(url)
+    return out
+
+
+def chunk_urls(js_text, js_url):
+    """JS bundle 里引用的 chunk 文件 (含 login 字样优先)。"""
+    out = []
+    for ref in _CHUNK_RE.findall(js_text):
+        if ref.startswith(("http://", "https://", "//")):
+            url = urljoin(BASE + "/", ref)
+        elif ref.startswith("/"):
+            url = urljoin(BASE + "/", ref)
+        elif ref.startswith(("./", "../")):
+            url = urljoin(js_url, ref)
+        elif "/" in ref:              # assets/Login-xxxx.js
+            url = urljoin(BASE + "/", ref)
+        else:                         # 裸文件名, 与当前 JS 同目录
+            url = urljoin(js_url, ref)
+        if _same_origin(url) and url not in out:
+            out.append(url)
+    return sorted(out, key=_js_priority)
 
 
 async def _discover(client):
-    """抓首页/登录页 + 其 JS, 返回动态发现的候选路径。"""
-    texts, scripts = [], []
+    """抓首页/登录页 + 全部 JS (含 chunk 顺藤摸瓜), 返回候选路径。
+
+    诊断记录 JS 文件数/文件名与含 login 的片段原文, 失败回传即可
+    人工定位真实接口 (片段来自站点源码, 不含账密)。
+    """
+    texts, queue, seen = [], [], set()
+
+    def enqueue(urls):
+        for url in sorted(urls, key=_js_priority):
+            if url not in seen:
+                seen.add(url)
+                # login/auth chunk 插队到队列前面先抓
+                if _js_priority(url) == 0:
+                    queue.insert(0, url)
+                else:
+                    queue.append(url)
+
     for page in ("/", "/login"):
         try:
             r = await client.get(BASE + page, headers=_headers())
             _diag.append(f"GET {page} -> {r.status_code}")
             if r.status_code == 200:
                 texts.append(r.text)
-                for src in _SCRIPT_RE.findall(r.text):
-                    url = urljoin(BASE + page, src)
-                    if urlparse(url).netloc == urlparse(BASE).netloc \
-                            and url not in scripts:
-                        scripts.append(url)
+                enqueue(extract_js_urls(r.text, BASE + page))
         except Exception as e:
             _diag.append(f"GET {page} -> 异常 {str(e)[:80]}")
-    for url in scripts[:8]:
+    for manifest in ("/.vite/manifest.json", "/manifest.json"):
         try:
-            r = await client.get(url, headers=_headers())
+            r = await client.get(BASE + manifest, headers=_headers(),
+                                 timeout=10)
             if r.status_code == 200:
-                texts.append(r.text[:2_000_000])
+                _diag.append(f"GET {manifest} -> 200")
+                texts.append(r.text[:MAX_JS_CHARS])
+                enqueue(chunk_urls(r.text, BASE + manifest))
         except Exception:
             pass
-    paths = discover_paths(texts)
+    fetched = []
+    while queue and len(fetched) < MAX_JS_FILES:
+        url = queue.pop(0)
+        try:
+            r = await client.get(url, headers=_headers(), timeout=10)
+        except Exception:
+            continue
+        if r.status_code != 200:
+            continue
+        fetched.append(urlparse(url).path.rsplit("/", 1)[-1])
+        body = r.text[:MAX_JS_CHARS]
+        texts.append(body)
+        enqueue(chunk_urls(body, url))
+    names = ", ".join(fetched)
+    _diag.append(f"JS 文件: 抓到 {len(fetched)} 个"
+                 + (f" ({names[:500]})" if names else ""))
+    paths, fragments = scan_texts(texts)
+    if fragments:
+        _diag.append("含 login/signin 的路径片段 (站点源码原文):")
+        _diag.extend(f"  {f[:160]}" for f in fragments[:15])
+    else:
+        _diag.append("含 login/signin 的路径片段: 无")
     _diag.append(f"动态发现候选路径: {paths or '无'}")
     return paths
 
@@ -159,27 +356,58 @@ async def _try_auto_login(cfg, transport=None):
         discovered = await _discover(c)
         candidates = discovered + [p for p in _KNOWN_PATHS
                                    if p not in discovered]
-        attempts = []
+        attempts = deque()
         for path in candidates:
-            attempts.append((path, "json"))
+            attempts.append(("POST", path, "json"))
         for path in discovered:      # 表单路径再试 form 编码
-            attempts.append((path, "form"))
-        for path, kind in attempts[:16]:
+            attempts.append(("POST", path, "form"))
+        tried = set()
+        while attempts and len(tried) < MAX_ATTEMPTS:
+            method, path, kind = attempts.popleft()
+            if (method, path, kind) in tried:
+                continue
+            tried.add((method, path, kind))
             try:
                 if kind == "json":
-                    r = await c.post(BASE + path, headers=_headers(""),
-                                     json={"email": email,
-                                           "password": password})
+                    r = await c.request(
+                        method, BASE + path, headers=_headers(""),
+                        json={"email": email, "password": password})
+                elif kind == "json-user":   # 字段名可能是 username
+                    r = await c.request(
+                        method, BASE + path, headers=_headers(""),
+                        json={"username": email, "password": password})
+                elif kind == "get":
+                    r = await c.get(BASE + path, headers=_headers(""),
+                                    params={"email": email,
+                                            "password": password})
                 else:
-                    r = await c.post(BASE + path, headers=_headers(""),
-                                     data={"email": email,
-                                           "password": password})
+                    r = await c.request(
+                        method, BASE + path, headers=_headers(""),
+                        data={"email": email, "password": password})
             except Exception as e:
-                _diag.append(f"POST {path} ({kind}) -> 异常 {str(e)[:80]}")
+                _diag.append(f"{method} {path} ({kind}) -> 异常 "
+                             f"{str(e)[:80]}")
                 continue
             cookie = _cookie_header(c)
-            _diag.append(f"POST {path} ({kind}) -> {r.status_code}"
+            allow = r.headers.get("allow", "")
+            _diag.append(f"{method} {path} ({kind}) -> {r.status_code}"
+                         + (f" Allow: {allow}" if allow else "")
                          + ("，已下发 cookie" if cookie else ""))
+            if r.status_code == 405:
+                # 路径存在但方法不对 (如 /quant/api/auth/login):
+                # 立刻试 form 编码 POST / PUT / GET 带参变体
+                variants = [("POST", path, "form"),
+                            ("PUT", path, "json"),
+                            ("GET", path, "get")]
+                for v in reversed(variants):
+                    if v not in tried:
+                        attempts.appendleft(v)
+                continue
+            if r.status_code in (400, 422) and kind == "json" \
+                    and path in discovered:
+                v = ("POST", path, "json-user")
+                if v not in tried:
+                    attempts.appendleft(v)
             if r.status_code >= 400 and not cookie:
                 continue
             ok, nick, me_status = await _me(c, cookie="")

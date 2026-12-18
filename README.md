@@ -272,3 +272,19 @@
   data/app.log 同步记录；把诊断发回即可定位下一步。
 - 注意：真实登录只能在家里网络验证（机房 IP 被站点拦截），
   若自动登录不通，请回传设置页诊断文本。
+
+## v4.19 观潮自动登录探测加深
+- v4.18 实测动态发现为空：站点是 SPA，登录接口藏在 JS bundle 里。
+  本版加深探测：抓首页/登录页全部 script 与 modulepreload 引用的
+  JS，并顺着 bundle 里引用的 chunk 文件（如 assets/Login-xxxx.js，
+  含 login/auth 字样优先）继续深挖，上限 30 个 JS 文件；扫描
+  字符串字面量、模板拼接（`${base}/auth/login`）、字符串拼接、
+  axios baseURL + 相对路径组合、fetch/axios 调用路径。
+- 诊断摘要增强：列出抓到的 JS 文件数与文件名、含 login/signin
+  的路径片段原文（站点源码，不含账密），失败时回传即可人工定位。
+- POST 返回 405 的路径（路径存在但方法不对，如
+  /quant/api/auth/login）自动再试 form 编码 POST、PUT、GET 带参
+  变体，诊断记录 Allow 头；发现路径返回 400/422 时再试
+  username 字段名。
+- 更新后重新去设置页点「测试登录」；若仍失败，把新的诊断摘要
+  整段回传。
