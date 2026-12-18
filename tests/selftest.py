@@ -592,6 +592,13 @@ assert feed.parse_message(
 assert feed.FLUSH_SECS == 0.2
 assert feed.parse_message('{"result":null,"id":1}', _sm) == {}
 assert feed.parse_message("not json", _sm) == {}
+# 订阅确认/报错帧须可定位（v4.7 诊断：以前被静默丢弃）
+assert feed.parse_control("币安", '{"result":null,"id":1}')[0] == "info"
+_err = feed.parse_control(
+    "币安", '{"error":{"code":2,"msg":"Invalid request"},"id":3}')
+assert _err[0] == "warning" and "code=2" in _err[1], _err
+assert feed.parse_control("币安", '{"e":"aggTrade","s":"BTCUSDT","p":"1"}') is None
+assert state.status["version"] == state.VERSION
 
 class _FakeWS:
     """Injectable fake connection: queue of frames, records sends."""
@@ -650,6 +657,79 @@ async def _feed_scenario():
     except asyncio.CancelledError: pass
 asyncio.run(_feed_scenario())
 print("price feed ok")
+
+# 10d2) v4.7: ack 才算已连接; 单币订阅被拒隔离; 全部被拒/无 ack
+# 看门狗触发重连并轮换币安备用域名 (用户实测 0 tick 假连接)
+async def _feed_ack_scenario():
+    async def on_prices(prices, source): pass
+    board = [{"coin": "BTC"}, {"coin": "BADCOIN"}]
+    # BTC ack(id=1 按字母序 BADCOIN 先订 id=1 被拒, BTC id=2 ack)
+    ws = _FakeWS(['{"error":{"code":2,"msg":"Invalid request"},"id":1}',
+                  '{"result":null,"id":2}',
+                  '{"s":"BTCUSDT","c":"46000"}'])
+    async def factory(proxy): return ws
+    pf = feed.VenueFeed("币安", on_prices, connect_factory=factory,
+                        desired_provider=lambda: feed.desired_map(board),
+                        proxy_provider=lambda: "")
+    task = asyncio.create_task(pf.run())
+    await asyncio.sleep(0.4)
+    subs = [m for m in ws.sent if m["method"] == "SUBSCRIBE"]
+    assert len(subs) == 2, subs            # 逐币种单独订阅
+    st = state.status["feeds"]["币安"]
+    assert st["state"] == "已连接" and st["connected"], st
+    assert "1 个币种订阅被拒" in st["detail"], st
+    assert pf._bad_symbols == {"BADCOINUSDT"}, pf._bad_symbols
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+
+    # 全部被拒 -> 抛错重连 + endpoint 轮换到备用域名
+    board2 = [{"coin": "BADCOIN"}]
+    ws_bad = _FakeWS(['{"error":{"code":2,"msg":"Invalid"},"id":1}'])
+    ws_ok = _FakeWS(['{"result":null,"id":1}',
+                     '{"s":"BADCOINUSDT","c":"1"}'])
+    conns = [ws_bad, ws_ok]
+    async def factory2(proxy):
+        if conns: return conns.pop(0)
+        raise ConnectionError("down")
+    pf2 = feed.VenueFeed("币安", on_prices, connect_factory=factory2,
+                         desired_provider=lambda: feed.desired_map(board2),
+                         proxy_provider=lambda: "")
+    task = asyncio.create_task(pf2.run())
+    await asyncio.sleep(0.4)
+    assert state.status["feeds"]["币安"]["state"] == "已断开"
+    assert pf2._endpoint_idx == 1, pf2._endpoint_idx   # 已切备用域名
+    await asyncio.sleep(1.4)                            # backoff 1s 重连
+    assert state.status["feeds"]["币安"]["state"] == "已连接"
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+
+    # 无 ack 无 tick: 状态停在连接中, 看门狗超时后断开重连
+    _old = feed.ACK_TIMEOUT
+    feed.ACK_TIMEOUT = 0.1
+    try:
+        ws_silent = _FakeWS([])
+        async def factory3(proxy): return ws_silent
+        pf3 = feed.VenueFeed("币安", on_prices,
+                             connect_factory=factory3,
+                             desired_provider=lambda: feed.desired_map(
+                                 [{"coin": "BTC"}]),
+                             proxy_provider=lambda: "")
+        task = asyncio.create_task(pf3.run())
+        await asyncio.sleep(0.4)
+        assert state.status["feeds"]["币安"]["state"] == "连接中", \
+            state.status["feeds"]["币安"]
+        await asyncio.sleep(2.2)        # watch 循环触发看门狗
+        assert state.status["feeds"]["币安"]["state"] == "已断开"
+        assert pf3._endpoint_idx == 1
+        task.cancel()
+        try: await task
+        except asyncio.CancelledError: pass
+    finally:
+        feed.ACK_TIMEOUT = _old
+asyncio.run(_feed_ack_scenario())
+print("feed ack/watchdog ok")
 
 # 10e) feed price flush: updates board + broadcast; removal needs 2 ticks
 assert db.insert({"id": "tg:feed:1", "source": "tg", "source_name": "测试",

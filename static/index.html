@@ -157,6 +157,7 @@ textarea{min-height:150px;line-height:1.6}
     <span class="pill" id="pill-kol"><i></i>观潮 连接中…</span>
     <span class="pill" id="pill-recognizer"><i></i>识别模式…</span>
     <span class="pill" id="pill-feed"><i></i>行情流…</span>
+    <span class="pill" id="pill-version" title="当前运行版本">v…</span>
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
     <button class="btn ghost" id="infeasible-btn" onclick="removeInfeasible()">移除不可行</button>
@@ -411,7 +412,8 @@ function renderOverview(){
  const feedRows=['币安','欧易','Bitget'].map(src=>{
   const st=(STATUS.feeds||{})[src]||{};const ok=st.state=='已连接';
   const note=ok?('订阅 '+(st.symbols||0)+' 个币种 · '+(st.ticks_per_min||0)+' tick/分'+(st.last_tick_at?' · 最近 '+ago(st.last_tick_at):' · 尚无 tick'))
-    :st.state=='已断开'?'已断开，该家币种走 20 秒轮询兜底':'暂无该家负责的币种';
+    :st.state=='已断开'?'已断开，该家币种走 20 秒轮询兜底'
+    :st.state=='连接中'?'等待订阅确认（无确认会自动换域名重连）':'暂无该家负责的币种';
   return `<tr><td>${src}行情流</td>
   <td><span class="tag ${ok?'good':st.state=='待订阅'?'':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
@@ -463,11 +465,13 @@ async function refresh(){
  const fd=STATUS.feed||{};const pf=$('pill-feed');
  const venues=fd.venues||STATUS.feeds||{};
  const vmark=src=>{const v=venues[src]||{};
-  return src+(v.connected?'✓':v.state=='已断开'?'✗':'—');};
+  return src+(v.connected?'✓':v.state=='已断开'?'✗':v.state=='连接中'?'…':'—');};
  const anyDown=['币安','欧易','Bitget'].some(s=>(venues[s]||{}).state=='已断开');
  pf.className='pill '+(anyDown?'bad':fd.connected?'ok':'');
- pf.title=(fd.detail||'')+'\n✓已连接逐秒 · ✗已断开走20秒轮询 · —无该家币种';
+ pf.title=(fd.detail||'')+'\n✓已确认逐秒 · …连接/订阅中 · ✗异常走20秒轮询 · —无该家币种';
  pf.innerHTML=`<i></i>行情流 ${['币安','欧易','Bitget'].map(vmark).join(' ')}`;
+ const pv=$('pill-version');pv.className='pill '+(STATUS.version?'ok':'bad');
+ pv.textContent=STATUS.version?('v'+STATUS.version):'旧版·无版本号';
  if(VIEW=='chart')renderChartOptions();
  if(VIEW=='overview')renderOverview();
  if(['all','tg','kol'].includes(VIEW))renderList();

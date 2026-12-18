@@ -5,11 +5,12 @@ tray icon (打开看板 / 停止·恢复监控 / 打开日志 / 退出).
 `python run.py --no-tray` (or start-debug.bat) -> foreground console mode.
 Logs always go to data/app.log (rotating).
 """
-import logging, os, sys, threading, urllib.request, webbrowser
+import json, logging, os, sys, threading, urllib.request, webbrowser
 from logging.handlers import RotatingFileHandler
 
 from app import config
 from app.config import DATA
+from app.state import VERSION
 
 LOG_PATH = os.path.join(DATA, "app.log")
 
@@ -28,13 +29,29 @@ def setup_logging():
         root.addHandler(sh)
 
 
-def already_running(port):
+def running_version(port):
+    """已在运行实例的版本号；没在运行返回 None，旧版无版本号返回 ""。"""
     try:
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{port}/api/status", timeout=2) as r:
-            return r.status == 200
+            if r.status != 200:
+                return None
+            return json.loads(r.read().decode("utf-8")).get("version") or ""
     except Exception:
-        return False
+        return None
+
+
+def warn_old_version(running):
+    msg = (f"检测到旧版程序还在运行（运行中：{running or '旧版·无版本号'}，"
+           f"新版：v{VERSION}）。\n\n请先右键托盘图标「退出」旧版，"
+           "再双击 start.bat，否则打开的仍是旧版。")
+    logging.getLogger("signal-app").warning("%s", msg.replace("\n", " "))
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "本地信号看板", 0x30)
+        except Exception:
+            pass
 
 
 def make_server(cfg):
@@ -52,10 +69,14 @@ def main():
     cfg = config.load()
     port = int(cfg["port"])
     board_url = f"http://127.0.0.1:{port}"
-    if already_running(port):
-        log.info("程序已在运行，打开看板 %s", board_url)
+    running = running_version(port)
+    if running is not None:
+        if running != VERSION:
+            warn_old_version(running)
+        log.info("程序 v%s 已在运行，打开看板 %s", running or "?", board_url)
         webbrowser.open(board_url)
         return
+    log.info("启动 v%s", VERSION)
     server = make_server(cfg)
     no_tray = "--no-tray" in sys.argv
     from app import tray

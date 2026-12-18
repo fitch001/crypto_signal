@@ -31,8 +31,14 @@ FLUSH_SECS = 0.2        # price flush to board/frontend at most 5/sec
 WATCH_SECS = 2.0        # desired-symbol re-check interval
 BACKOFF = (1, 2, 5, 10, 30)
 
+BINANCE_URLS = ("wss://fstream.binance.com/ws",
+                "wss://fstream.binancefuture.com/ws")
+ACK_TIMEOUT = 12.0      # 订阅后无 ack 且无 tick -> 判定假连接, 换域名重连
+TICK_TIMEOUT = 45.0     # 已确认后长期无 tick (miniTicker 2s 必推) -> 重连
+
 VENUES = {
-    "币安": {"url": "wss://fstream.binance.com/ws", "ping_text": None,
+    "币安": {"url": BINANCE_URLS[0], "urls": BINANCE_URLS,
+             "ping_text": None,
              "ping_idle": None},          # protocol ping frames instead
     "欧易": {"url": "wss://ws.okx.com:8443/ws/v5/public",
              "ping_text": "ping", "ping_idle": 20},
@@ -144,6 +150,60 @@ def _subscribe_payload(source, symbols, msg_id):
         for s in sorted(symbols)]}
 
 
+def parse_control_detail(source, raw):
+    """-> dict(kind=ack|error|event, id, code, msg) or None."""
+    if isinstance(raw, (str, bytes)):
+        if raw in ("pong", b"pong", "ping", b"ping"):
+            return None
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            return None
+    else:
+        msg = raw
+    if not isinstance(msg, dict):
+        return None
+    if source == "币安":
+        if isinstance(msg.get("error"), dict):
+            err = msg["error"]
+            return {"kind": "error", "id": msg.get("id"),
+                    "code": err.get("code"), "msg": err.get("msg", "")}
+        if "result" in msg and "id" in msg:
+            return {"kind": "ack", "id": msg.get("id")}
+    elif msg.get("event") in ("subscribe", "unsubscribe", "error"):
+        return {"kind": "error" if msg.get("event") == "error" else "ack",
+                "id": None, "msg": str(msg.get("arg") or msg.get("msg") or "")}
+    return None
+
+
+def parse_control(source, raw):
+    """订阅确认/报错帧 -> (level, message)；普通行情帧返回 None。
+    以前这类帧被静默丢弃，订阅被拒时界面只看到价格不动、无从定位。"""
+    if isinstance(raw, (str, bytes)):
+        if raw in ("pong", b"pong", "ping", b"ping"):
+            return None
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            return None
+    else:
+        msg = raw
+    if not isinstance(msg, dict):
+        return None
+    if source == "币安":
+        if isinstance(msg.get("error"), dict):
+            err = msg["error"]
+            return ("warning", f"币安行情流订阅被拒 id={msg.get('id')} "
+                               f"code={err.get('code')} {err.get('msg', '')}")
+        if "result" in msg and "id" in msg:
+            return ("info", f"币安行情流订阅确认 id={msg.get('id')}")
+    elif msg.get("event") in ("subscribe", "unsubscribe", "error"):
+        level = "warning" if msg.get("event") == "error" else "info"
+        return (level, f"{source}行情流 {msg.get('event')} "
+                       f"{str(msg.get('arg') or msg.get('msg') or '')[:120]}")
+    return None
+
+
 def _unsubscribe_payload(source, symbols, msg_id):
     if source == "币安":
         return {"method": "UNSUBSCRIBE", "params": streams_for(symbols),
@@ -181,8 +241,11 @@ def _set_feed(source, state_name, detail="", symbols=0):
     total = sum(f.get("symbols", 0) for f in feeds.values())
     any_conn = any(f.get("connected") for f in feeds.values())
     any_down = any(f.get("state") == "已断开" for f in feeds.values())
+    any_connecting = any(f.get("state") == "连接中"
+                         for f in feeds.values())
     summary_state = "已连接" if any_conn else \
-        "已断开" if any_down else "待订阅"
+        "已断开" if any_down else \
+        "连接中" if any_connecting else "待订阅"
     state.status["feed"] = {
         "state": summary_state, "symbols": total, "connected": any_conn,
         "detail": "；".join(
@@ -220,6 +283,12 @@ class VenueFeed:
         self._msg_id = 0
         self._sym_map = {}
         self.subscribed = set()
+        self._endpoint_idx = 0
+        self._confirmed = False     # ack 或首个 tick 后才算已连接
+        self._ack_wait = {}         # msg_id -> (kind, {symbols})
+        self._bad_symbols = set()   # 订阅被拒的币种 (隔离, 不连累其他)
+        self._session_start = 0.0
+        self._last_tick_mono = 0.0
 
     async def _default_connect(self, proxy):
         from websockets.asyncio.client import connect
@@ -229,16 +298,41 @@ class VenueFeed:
         else:
             # 欧易/Bitget 用文本 ping 心跳，关掉协议层 ping 防双重保活干扰
             kwargs.update(ping_interval=None)
-        if proxy:
-            kwargs["proxy"] = proxy
-        return await connect(VENUES[self.source]["url"], **kwargs)
+        # websockets>=13: proxy=str URI; 空设置显式传 None 禁用环境
+        # 变量代理 (默认 True 会读 env, 可能把币安绕去失效代理)
+        kwargs["proxy"] = proxy or None
+        urls = VENUES[self.source].get("urls") or (VENUES[self.source]["url"],)
+        url = urls[self._endpoint_idx % len(urls)]
+        log.info("%s行情流连接 %s%s", self.source, url,
+                 "（经代理）" if proxy else "")
+        return await connect(url, **kwargs)
 
     async def _send(self, ws, payload_fn, symbols):
         if not symbols:
             return
+        if self.source == "币安":
+            # 逐币种单独订阅: 一个无效 stream 被拒只影响该币,
+            # 整批订阅时币安可能整批拒绝 -> 全体 0 tick 且无报错可见
+            kind = "sub" if payload_fn is _subscribe_payload else "unsub"
+            for sym in sorted(symbols):
+                self._msg_id += 1
+                payload = payload_fn(self.source, {sym}, self._msg_id)
+                self._ack_wait[self._msg_id] = (kind, {sym})
+                await ws.send(json.dumps(payload))
+            return
         self._msg_id += 1
-        await ws.send(json.dumps(payload_fn(self.source, symbols,
-                                            self._msg_id)))
+        payload = payload_fn(self.source, symbols, self._msg_id)
+        await ws.send(json.dumps(payload))
+
+    def _confirm(self, detail=""):
+        if not self._confirmed:
+            self._confirmed = True
+            log.info("%s行情流已确认（订阅 ack/tick）", self.source)
+        bad = len(self._bad_symbols & self.subscribed)
+        note = f"，{bad} 个币种订阅被拒走轮询" if bad else ""
+        _set_feed(self.source, "已连接",
+                  detail or f"{self.source}行情流 · 最新价{note}",
+                  len(self.subscribed))
 
     async def _flush(self, force=False):
         now = time.monotonic()
@@ -259,15 +353,48 @@ class VenueFeed:
         self._sym_map = self.desired_provider()
         self.subscribed = set(self._sym_map)
         self._last_recv = time.monotonic()
+        self._session_start = self._last_recv
+        self._last_tick_mono = 0.0
+        self._confirmed = False
+        self._ack_wait = {}
+        self._bad_symbols = set()
+        _set_feed(self.source, "连接中",
+                  f"{self.source}行情流连接/订阅中，等待确认",
+                  len(self.subscribed))
         await self._send(ws, _subscribe_payload, self.subscribed)
-        _set_feed(self.source, "已连接",
-                  f"{self.source}行情流 · 最新价", len(self.subscribed))
 
         async def recv_loop():
             async for raw in ws:
                 self._last_recv = time.monotonic()
                 ticks = parse_ticks(self.source, raw, self._sym_map)
+                if not ticks:
+                    ctl = parse_control_detail(self.source, raw)
+                    if ctl:
+                        kind, syms = self._ack_wait.pop(ctl.get("id"),
+                                                         (None, set()))
+                        if ctl["kind"] == "ack":
+                            log.info("%s行情流订阅确认 %s",
+                                     self.source, sorted(syms) or ctl)
+                            self._confirm()
+                        else:
+                            self._bad_symbols |= syms
+                            log.warning(
+                                "%s行情流订阅被拒 %s code=%s %s",
+                                self.source, sorted(syms),
+                                ctl.get("code"), ctl.get("msg"))
+                            if self.subscribed and \
+                                    self._bad_symbols >= self.subscribed:
+                                raise ConnectionError(
+                                    f"订阅全部被拒 code={ctl.get('code')} "
+                                    f"{ctl.get('msg')}")
+                            self._confirm(
+                                f"{self.source}行情流 · 最新价，"
+                                f"{len(self._bad_symbols & self.subscribed)}"
+                                " 个币种订阅被拒走轮询")
                 if ticks:
+                    self._last_tick_mono = self._last_recv
+                    if not self._confirmed:
+                        self._confirm()
                     _note_ticks(self.source, len(ticks), self._tick_times)
                 for coin, tick in ticks.items():
                     kind = tick[2] if len(tick) > 2 else "ticker"
@@ -299,8 +426,18 @@ class VenueFeed:
                     await self._send(ws, _unsubscribe_payload, drop)
                 if add or drop:
                     self.subscribed = want
-                    _set_feed(self.source, "已连接",
-                              f"{self.source}行情流 · 最新价", len(want))
+                    if self._confirmed:
+                        self._confirm()
+                now = time.monotonic()
+                if not self._confirmed and \
+                        now - self._session_start > ACK_TIMEOUT:
+                    raise TimeoutError(
+                        f"订阅后 {int(ACK_TIMEOUT)} 秒无确认无 tick"
+                        "（假连接/订阅被吞），切换域名重连")
+                if self._confirmed and self._last_tick_mono and \
+                        now - self._last_tick_mono > TICK_TIMEOUT:
+                    raise TimeoutError(
+                        f"{int(TICK_TIMEOUT)} 秒无 tick，判定断流重连")
 
         async def heartbeat_loop():
             ping_text = VENUES[self.source]["ping_text"]
@@ -352,8 +489,11 @@ class VenueFeed:
             except Exception as e:
                 wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
                 attempt += 1
+                urls = VENUES[self.source].get("urls") or ()
+                if len(urls) > 1:
+                    self._endpoint_idx = (self._endpoint_idx + 1) % len(urls)
                 _set_feed(self.source, "已断开",
-                          f"{self.source}行情流断开，{wait} 秒后重连"
+                          f"{self.source}行情流异常，{wait} 秒后重连"
                           f"（期间 20 秒轮询兜底）：{str(e)[:100]}",
                           len(self.subscribed))
                 log.warning("%s行情流断开，%s 秒后重连：%s",
