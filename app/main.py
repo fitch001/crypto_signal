@@ -103,15 +103,20 @@ async def price_loop():
 _feed_remove_streak = {}
 
 
-async def on_feed_prices(prices):
-    """行情流刷价（≤1 次/秒）：更新现价/距入场/核验并广播前端逐秒跳动。"""
-    board = [s for s in db.active_for_pricing() if s.get("coin") in prices]
+async def on_feed_prices(prices, source="币安"):
+    """行情流刷价（≤1 次/秒）：更新现价/距入场/核验并广播前端逐秒跳动。
+
+    只刷归该家负责的信号（来源已确认是别家的不碰，防迁移瞬间旧流
+    残余 tick 覆盖来源标注）。"""
+    board = [s for s in db.active_for_pricing()
+             if s.get("coin") in prices
+             and (s.get("price_source") or source) == source]
     updates, removed = [], []
     for sig in board:
         price = prices[sig["coin"]]
         dist, verify, remove, was = binance.evaluate(sig, price)
         fields = {"price": price, "dist_pct": dist, "verify": verify,
-                  "price_source": "币安", "was_untriggered": was}
+                  "price_source": source, "was_untriggered": was}
         if remove:
             streak = _feed_remove_streak.get(sig["id"], (None, 0))
             streak = (remove, streak[1] + 1) if streak[0] == remove \
@@ -130,7 +135,7 @@ async def on_feed_prices(prices):
             db.update(sig["id"], **fields)
         updates.append({"id": sig["id"], "price": price,
                         "dist_pct": dist, "verify": verify,
-                        "price_source": "币安"})
+                        "price_source": source})
     if updates:
         state.broadcast("prices", {"updates": updates, "removed": removed})
 
@@ -139,8 +144,10 @@ async def on_feed_prices(prices):
 async def lifespan(app):
     tasks = [asyncio.create_task(tg.run(on_new)),
              asyncio.create_task(kol.run(on_new)),
-             asyncio.create_task(price_loop()),
-             asyncio.create_task(feed.PriceFeed(on_feed_prices).run())]
+             asyncio.create_task(price_loop())]
+    # 三家行情流：币安/欧易/Bitget 各一条，币种按来源优先级分配
+    tasks += [asyncio.create_task(f.run())
+              for f in feed.all_feeds(on_feed_prices)]
     yield
     for t in tasks:
         t.cancel()

@@ -1,40 +1,63 @@
-"""Binance USDT-perp public WebSocket price feed (no account / no key).
+"""Public WebSocket price feeds for 币安 / 欧易 / Bitget (no account / key).
 
-Stream choice: <symbol>@miniTicker, field "c" = latest trade price.
-That matches the existing REST verification口径 (/fapi/v1/ticker/price is
-also the latest trade price), unlike markPrice which would drift from
-the numbers the board has shown so far.
+All three venues stream latest-trade price, matching the REST
+verification口径 in binance.py:
+  币安  wss://fstream.binance.com/ws        <symbol>@miniTicker, field "c"
+  欧易  wss://ws.okx.com:8443/ws/v5/public  tickers channel, field "last"
+  Bitget wss://ws.bitget.com/v2/ws/public   ticker channel, field "lastPr"
 
-Dynamic subscription: the desired symbol set is derived from the board
-every couple of seconds; SUBSCRIBE/UNSUBSCRIBE diffs are sent on the
-live connection. Multiplier coins reuse binance.symbol_for (PEPE ->
-1000PEPEUSDT, price divided back). Proxy reuses the settings proxy.
-Reconnects with backoff; the 20s REST loop in main stays as fallback.
+Assignment follows the price-source priority 币安 > 欧易 > Bitget: a
+coin is subscribed on exactly one venue — the one REST verification
+confirmed as its source (unknown-source new coins start on 币安 and
+move once REST confirms; the 2s watch loop re-derives the desired set
+and sends subscribe/unsubscribe diffs). Multiplier coins reuse
+binance.candidates (PEPE -> plain name first on 欧易/Bitget, then the
+1000x name divided back; both subscribed, plain-name ticks win).
+
+Heartbeat per venue protocol: 欧易/Bitget expect a text "ping" when
+the connection is idle (server replies "pong"); 币安 uses protocol
+ping frames via the websockets library. Proxy reuses the settings
+proxy. Reconnects with backoff; the 20s REST loop in main stays as
+fallback for whichever venue is disconnected.
 """
 import asyncio, json, logging, time
 
 from . import binance, config, db, state
 
 log = logging.getLogger("signal-app.feed")
-WS_URL = "wss://fstream.binance.com/ws"
 FLUSH_SECS = 1.0        # price flush to board/frontend at most 1/sec
 WATCH_SECS = 2.0        # desired-symbol re-check interval
 BACKOFF = (1, 2, 5, 10, 30)
 
+VENUES = {
+    "币安": {"url": "wss://fstream.binance.com/ws", "ping_text": None,
+             "ping_idle": None},          # protocol ping frames instead
+    "欧易": {"url": "wss://ws.okx.com:8443/ws/v5/public",
+             "ping_text": "ping", "ping_idle": 20},
+    "Bitget": {"url": "wss://ws.bitget.com/v2/ws/public",
+               "ping_text": "ping", "ping_idle": 25},
+}
 
-def desired_map(board=None):
-    """{binance_symbol: [(coin, divisor), ...]} for current board coins."""
+
+def desired_map(board=None, source="币安"):
+    """{venue_symbol: [(coin, divisor, priority), ...]} for board coins
+    assigned to `source`. Priority 0 = preferred name variant."""
     if board is None:
         board = db.active_for_pricing()
     out = {}
-    # 币安没有的币种（REST 已确认走欧易/Bitget）不订行情流，靠 20 秒
-    # REST 轮询；来源未知的新币先订上，确认后再退订。
-    coins = {s["coin"] for s in board if s.get("coin")
-             and s.get("price_source") not in ("欧易", "Bitget")}
-    for coin in sorted(coins):
-        sym, div = binance.symbol_for(coin)
-        if sym:
-            out.setdefault(sym, []).append((coin, div))
+    for sig in board:
+        coin = sig.get("coin")
+        if not coin:
+            continue
+        src = sig.get("price_source")
+        # 未确认来源的新币先订币安；确认后由 watch 循环迁移到对应家
+        if (src or "币安") != source:
+            continue
+        for prio, (sym, div) in enumerate(
+                binance.candidates(coin).get(source, [])):
+            entry = (coin, div, prio)
+            if entry not in out.setdefault(sym, []):
+                out[sym].append(entry)
     return out
 
 
@@ -42,61 +65,144 @@ def streams_for(symbols):
     return [f"{s.lower()}@miniTicker" for s in sorted(symbols)]
 
 
-def parse_message(raw, sym_map):
-    """One WS frame -> {coin: price_in_signal_terms}. {} if not a tick."""
+def _ticks(sym, raw_price, sym_map, out):
+    if not sym or raw_price is None or sym not in sym_map:
+        return
     try:
-        msg = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
-    except Exception:
-        return {}
-    data = msg.get("data") if isinstance(msg, dict) else None
-    if not isinstance(data, dict):
-        data = msg if isinstance(msg, dict) else {}
-    sym, close = data.get("s"), data.get("c")
-    if not sym or close is None or sym not in sym_map:
-        return {}
-    try:
-        raw_price = float(close)
+        raw_price = float(raw_price)
     except (TypeError, ValueError):
+        return
+    if raw_price <= 0:
+        return
+    for coin, div, prio in sym_map[sym]:
+        price = raw_price / div
+        if coin not in out or prio < out[coin][0]:
+            out[coin] = (prio, price)
+
+
+def parse_ticks(source, raw, sym_map):
+    """One WS frame -> {coin: (priority, price_in_signal_terms)}."""
+    if isinstance(raw, (str, bytes)):
+        if raw in ("pong", b"pong", "ping", b"ping"):
+            return {}
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            return {}
+    else:
+        msg = raw
+    if not isinstance(msg, dict):
         return {}
-    return {coin: raw_price / div for coin, div in sym_map[sym]}
+    out = {}
+    if source == "币安":
+        data = msg.get("data") if isinstance(msg.get("data"), dict) else msg
+        _ticks(data.get("s"), data.get("c"), sym_map, out)
+    elif source == "欧易":
+        for row in msg.get("data") or []:
+            if isinstance(row, dict):
+                _ticks(row.get("instId"), row.get("last"), sym_map, out)
+    elif source == "Bitget":
+        for row in msg.get("data") or []:
+            if isinstance(row, dict):
+                _ticks(row.get("instId"), row.get("lastPr"), sym_map, out)
+    return out
 
 
-def _set_feed(state_name, detail="", symbols=0):
-    state.status["feed"] = {"state": state_name, "detail": detail,
-                            "symbols": symbols,
-                            "connected": state_name == "已连接"}
+def parse_message(raw, sym_map):
+    """Back-compat: 币安 frame -> {coin: price}."""
+    # sym_map entries may be (coin, divisor) pairs from older callers
+    norm = {sym: [(c, d, i) for i, (c, d) in enumerate(entries)]
+            for sym, entries in sym_map.items()}
+    return {coin: price for coin, (_p, price)
+            in parse_ticks("币安", raw, norm).items()}
 
 
-class PriceFeed:
-    """Reconnecting feed; connect_factory/on_prices injectable for tests."""
+def _subscribe_payload(source, symbols, msg_id):
+    if source == "币安":
+        return {"method": "SUBSCRIBE", "params": streams_for(symbols),
+                "id": msg_id}
+    if source == "欧易":
+        return {"op": "subscribe", "args": [
+            {"channel": "tickers", "instId": s} for s in sorted(symbols)]}
+    return {"op": "subscribe", "args": [
+        {"instType": "USDT-FUTURES", "channel": "ticker", "instId": s}
+        for s in sorted(symbols)]}
 
-    def __init__(self, on_prices, connect_factory=None,
-                 desired_provider=None, proxy_provider=None):
-        self.on_prices = on_prices          # async fn({coin: price})
+
+def _unsubscribe_payload(source, symbols, msg_id):
+    if source == "币安":
+        return {"method": "UNSUBSCRIBE", "params": streams_for(symbols),
+                "id": msg_id}
+    payload = _subscribe_payload(source, symbols, msg_id)
+    payload["op"] = "unsubscribe"
+    return payload
+
+
+def _set_feed(source, state_name, detail="", symbols=0):
+    feeds = state.status.setdefault("feeds", {})
+    feeds[source] = {"state": state_name, "detail": detail,
+                     "symbols": symbols,
+                     "connected": state_name == "已连接"}
+    # 顶栏汇总（兼容旧 feed 字段）：任一家连上即 connected，symbols 求和
+    total = sum(f.get("symbols", 0) for f in feeds.values())
+    any_conn = any(f.get("connected") for f in feeds.values())
+    any_down = any(f.get("state") == "已断开" for f in feeds.values())
+    summary_state = "已连接" if any_conn else \
+        "已断开" if any_down else "待订阅"
+    state.status["feed"] = {
+        "state": summary_state, "symbols": total, "connected": any_conn,
+        "detail": "；".join(
+            f"{src} {feeds[src]['state']}"
+            + (f"（{feeds[src]['detail']}）" if feeds[src].get("detail")
+               else "")
+            for src in VENUES if src in feeds),
+        "venues": {src: dict(feeds[src]) for src in VENUES if src in feeds},
+    }
+
+
+class VenueFeed:
+    """One venue's reconnecting feed; connect_factory/on_prices injectable.
+
+    on_prices: async fn({coin: price}, source)."""
+
+    def __init__(self, source, on_prices, connect_factory=None,
+                 desired_provider=None, proxy_provider=None,
+                 ping_idle=None):
+        assert source in VENUES
+        self.source = source
+        self.on_prices = on_prices
         self.connect_factory = connect_factory or self._default_connect
-        self.desired_provider = desired_provider or desired_map
+        self.desired_provider = desired_provider or (
+            lambda: desired_map(source=source))
         self.proxy_provider = proxy_provider or (
             lambda: config.load().get("proxy", ""))
-        self._pending = {}                  # coin -> latest price
+        self.ping_idle = VENUES[source]["ping_idle"] \
+            if ping_idle is None else ping_idle
+        self._pending = {}                  # coin -> (priority, price)
         self._last_flush = 0.0
+        self._last_recv = 0.0
         self._msg_id = 0
+        self._sym_map = {}
         self.subscribed = set()
 
     async def _default_connect(self, proxy):
         from websockets.asyncio.client import connect
-        kwargs = {"ping_interval": 20, "ping_timeout": 20,
-                  "close_timeout": 5}
+        kwargs = {"close_timeout": 5}
+        if self.source == "币安":
+            kwargs.update(ping_interval=20, ping_timeout=20)
+        else:
+            # 欧易/Bitget 用文本 ping 心跳，关掉协议层 ping 防双重保活干扰
+            kwargs.update(ping_interval=None)
         if proxy:
             kwargs["proxy"] = proxy
-        return await connect(WS_URL, **kwargs)
+        return await connect(VENUES[self.source]["url"], **kwargs)
 
-    async def _send(self, ws, method, symbols):
+    async def _send(self, ws, payload_fn, symbols):
         if not symbols:
             return
         self._msg_id += 1
-        await ws.send(json.dumps(
-            {"method": method, "params": streams_for(symbols),
-             "id": self._msg_id}))
+        await ws.send(json.dumps(payload_fn(self.source, symbols,
+                                            self._msg_id)))
 
     async def _flush(self, force=False):
         now = time.monotonic()
@@ -104,21 +210,31 @@ class PriceFeed:
             return
         if not force and now - self._last_flush < FLUSH_SECS:
             return
-        prices, self._pending = self._pending, {}
+        pending, self._pending = self._pending, {}
         self._last_flush = now
-        await self.on_prices(prices)
+        await self.on_prices(
+            {coin: price for coin, (_p, price) in pending.items()},
+            self.source)
 
     async def _session(self, ws, proxy):
-        """One connection: subscribe, recv ticks, watch desired diffs.
-        Returns when board empties or proxy changes; raises on drop."""
+        """One connection: subscribe, recv ticks, watch desired diffs,
+        heartbeat when idle. Returns when board empties for this venue
+        or proxy changes; raises on drop."""
         self._sym_map = self.desired_provider()
         self.subscribed = set(self._sym_map)
-        await self._send(ws, "SUBSCRIBE", self.subscribed)
-        _set_feed("已连接", "币安行情流 · 最新价", len(self.subscribed))
+        self._last_recv = time.monotonic()
+        await self._send(ws, _subscribe_payload, self.subscribed)
+        _set_feed(self.source, "已连接",
+                  f"{self.source}行情流 · 最新价", len(self.subscribed))
 
         async def recv_loop():
             async for raw in ws:
-                self._pending.update(parse_message(raw, self._sym_map))
+                self._last_recv = time.monotonic()
+                for coin, tick in parse_ticks(
+                        self.source, raw, self._sym_map).items():
+                    if coin not in self._pending or \
+                            tick[0] < self._pending[coin][0]:
+                        self._pending[coin] = tick
                 await self._flush()
 
         async def watch_loop():
@@ -130,18 +246,32 @@ class PriceFeed:
                 self._sym_map = self.desired_provider()
                 want = set(self._sym_map)
                 if not want:
-                    return            # board empty: idle, don't空转
+                    return            # no coins for this venue: idle
                 add, drop = want - self.subscribed, self.subscribed - want
                 if add:
-                    await self._send(ws, "SUBSCRIBE", add)
+                    await self._send(ws, _subscribe_payload, add)
                 if drop:
-                    await self._send(ws, "UNSUBSCRIBE", drop)
+                    await self._send(ws, _unsubscribe_payload, drop)
                 if add or drop:
                     self.subscribed = want
-                    _set_feed("已连接", "币安行情流 · 最新价", len(want))
+                    _set_feed(self.source, "已连接",
+                              f"{self.source}行情流 · 最新价", len(want))
+
+        async def heartbeat_loop():
+            ping_text = VENUES[self.source]["ping_text"]
+            if not ping_text or not self.ping_idle:
+                await asyncio.sleep(3600)
+                return
+            while True:
+                await asyncio.sleep(max(0.05, self.ping_idle / 2))
+                if time.monotonic() - self._last_recv >= self.ping_idle:
+                    await ws.send(ping_text)
+                    # 等 pong 期间不重复发；无回应则由连接层报错重连
+                    self._last_recv = time.monotonic()
 
         tasks = [asyncio.create_task(recv_loop()),
-                 asyncio.create_task(watch_loop())]
+                 asyncio.create_task(watch_loop()),
+                 asyncio.create_task(heartbeat_loop())]
         try:
             done, pending = await asyncio.wait(
                 tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -160,7 +290,8 @@ class PriceFeed:
         attempt = 0
         while True:
             if not self.desired_provider():
-                _set_feed("待订阅", "看板无可核验币种，价格走 20 秒轮询", 0)
+                _set_feed(self.source, "待订阅",
+                          f"看板无{self.source}负责的币种", 0)
                 await asyncio.sleep(WATCH_SECS)
                 continue
             proxy = self.proxy_provider()
@@ -169,15 +300,31 @@ class PriceFeed:
                 attempt = 0
                 async with ws:
                     await self._session(ws, proxy)
-                # clean exit: board emptied or proxy changed -> re-evaluate
+                # clean exit: venue coins emptied or proxy changed
                 continue
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
                 attempt += 1
-                _set_feed("已断开", f"行情流断开，{wait} 秒后重连"
-                          f"（期间 20 秒轮询兜底）：{str(e)[:120]}",
+                _set_feed(self.source, "已断开",
+                          f"{self.source}行情流断开，{wait} 秒后重连"
+                          f"（期间 20 秒轮询兜底）：{str(e)[:100]}",
                           len(self.subscribed))
-                log.warning("行情流断开，%s 秒后重连：%s", wait, e)
+                log.warning("%s行情流断开，%s 秒后重连：%s",
+                            self.source, wait, e)
                 await asyncio.sleep(wait)
+
+
+class PriceFeed(VenueFeed):
+    """Back-compat alias: 币安 feed, on_prices({coin: price}) 旧签名。"""
+
+    def __init__(self, on_prices, **kwargs):
+        async def _adapt(prices, _source):
+            await on_prices(prices)
+        super().__init__("币安", _adapt, **kwargs)
+
+
+def all_feeds(on_prices):
+    """三家行情流任务列表；on_prices({coin: price}, source)。"""
+    return [VenueFeed(source, on_prices) for source in VENUES]

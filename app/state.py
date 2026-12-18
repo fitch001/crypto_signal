@@ -4,9 +4,13 @@ import asyncio, time
 status = {
     "tg": {"state": "未登录", "detail": "", "last_signal": None},
     "kol": {"state": "未登录", "detail": "", "last_signal": None},
-    # 币安行情流（WebSocket 最新价）；断开时 20 秒 REST 轮询兜底
+    # 三家行情流（WebSocket 最新价）；某家断开时该家币种 20 秒 REST 兜底
+    "feeds": {src: {"state": "待订阅", "detail": "", "symbols": 0,
+                    "connected": False}
+              for src in ("币安", "欧易", "Bitget")},
+    # 顶栏汇总（feed._set_feed 维护）
     "feed": {"state": "待订阅", "detail": "", "symbols": 0,
-             "connected": False},
+             "connected": False, "venues": {}},
     "monitor": {"paused": False},
     # TG 信号识别模式：ai=大模型语义识别 / regex=正则回退（界面明示）
     "recognizer": {"mode": "regex", "label": "正则识别（回退）", "detail": ""},

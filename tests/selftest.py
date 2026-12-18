@@ -574,7 +574,7 @@ print("remove infeasible ok")
 #      dynamic subscribe/unsubscribe, reconnect, empty board idle
 assert feed.desired_map([{"coin": "BTC"}, {"coin": "PEPE"},
                          {"coin": "XAU"}, {"coin": "BTC"}]) == \
-    {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
+    {"BTCUSDT": [("BTC", 1, 0)], "1000PEPEUSDT": [("PEPE", 1000, 0)]}
 assert feed.streams_for({"BTCUSDT"}) == ["btcusdt@miniTicker"]
 _sm = {"BTCUSDT": [("BTC", 1)], "1000PEPEUSDT": [("PEPE", 1000)]}
 assert feed.parse_message(
@@ -709,12 +709,136 @@ assert ("www.okx.com", "BTC-USDT-SWAP") not in _calls  # no needless fallback
 assert binance.candidates("PEPE")["欧易"] == \
     [("PEPE-USDT-SWAP", 1), ("1000PEPE-USDT-SWAP", 1000)]
 # feed subscribes only binance/unknown-source coins, not okx/bitget ones
-assert feed.desired_map([{"coin": "BTC", "price_source": "币安"},
-                         {"coin": "ONLYOKX", "price_source": "欧易"},
-                         {"coin": "ONLYBG", "price_source": "Bitget"},
-                         {"coin": "ETH", "price_source": None}]) == \
-    {"BTCUSDT": [("BTC", 1)], "ETHUSDT": [("ETH", 1)]}
+_board_src = [{"coin": "BTC", "price_source": "币安"},
+              {"coin": "ONLYOKX", "price_source": "欧易"},
+              {"coin": "ONLYBG", "price_source": "Bitget"},
+              {"coin": "ETH", "price_source": None}]
+assert feed.desired_map(_board_src) == \
+    {"BTCUSDT": [("BTC", 1, 0)], "ETHUSDT": [("ETH", 1, 0)]}
+assert feed.desired_map(_board_src, "欧易") == \
+    {"ONLYOKX-USDT-SWAP": [("ONLYOKX", 1, 0)]}
+assert feed.desired_map(_board_src, "Bitget") == \
+    {"ONLYBGUSDT": [("ONLYBG", 1, 0)]}
+# multiplier coin on okx/bitget: plain name first, 1000x divided back
+assert feed.desired_map([{"coin": "PEPE", "price_source": "欧易"}], "欧易") == \
+    {"PEPE-USDT-SWAP": [("PEPE", 1, 0)],
+     "1000PEPE-USDT-SWAP": [("PEPE", 1000, 1)]}
 print("price source priority ok")
+
+# 10g) okx + bitget feeds: subscribe format, tick parse, heartbeat ping,
+#      reconnect resubscribe, plain-name priority, source-filtered flush
+_okx_map = {"ONLYOKX-USDT-SWAP": [("ONLYOKX", 1, 0)],
+            "PEPE-USDT-SWAP": [("PEPE", 1, 0)],
+            "1000PEPE-USDT-SWAP": [("PEPE", 1000, 1)]}
+assert feed.parse_ticks("欧易", json.dumps(
+    {"arg": {"channel": "tickers", "instId": "ONLYOKX-USDT-SWAP"},
+     "data": [{"instId": "ONLYOKX-USDT-SWAP", "last": "3.21"}]}),
+    _okx_map) == {"ONLYOKX": (0, 3.21)}
+assert feed.parse_ticks("欧易", '{"event":"subscribe","arg":{}}',
+                        _okx_map) == {}
+assert feed.parse_ticks("欧易", "pong", _okx_map) == {}
+_bg_map = {"ONLYBGUSDT": [("ONLYBG", 1, 0)]}
+assert feed.parse_ticks("Bitget", json.dumps(
+    {"action": "update",
+     "arg": {"instType": "USDT-FUTURES", "channel": "ticker",
+             "instId": "ONLYBGUSDT"},
+     "data": [{"instId": "ONLYBGUSDT", "lastPr": "7.65"}]}),
+    _bg_map) == {"ONLYBG": (0, 7.65)}
+assert feed.parse_ticks("Bitget", "pong", _bg_map) == {}
+
+class _FakeWS2(_FakeWS):
+    async def send(self, raw):
+        # keep text pings verbatim, JSON payloads parsed
+        try: self.sent.append(json.loads(raw))
+        except Exception: self.sent.append(raw)
+
+async def _venue_scenario(source, board, frames1, frames2, want_sub):
+    got = []
+    async def on_prices(prices, src): got.append((src, dict(prices)))
+    ws1, ws2 = _FakeWS2(frames1), _FakeWS2(frames2)
+    conns = [ws1, ws2]
+    async def factory(proxy):
+        if conns: return conns.pop(0)
+        raise ConnectionError("still down")
+    vf = feed.VenueFeed(source, on_prices, connect_factory=factory,
+                        desired_provider=lambda: feed.desired_map(board,
+                                                                  source),
+                        proxy_provider=lambda: "", ping_idle=0.4)
+    task = asyncio.create_task(vf.run())
+    await asyncio.sleep(0.3)
+    assert want_sub in ws1.sent, (source, ws1.sent)
+    await asyncio.sleep(1.2)          # idle -> text ping heartbeat
+    assert "ping" in ws1.sent, (source, ws1.sent)
+    assert state.status["feeds"][source]["connected"] is True
+    board.clear()                     # venue coins gone -> idle 待订阅
+    await asyncio.sleep(2.4)
+    assert state.status["feeds"][source]["state"] == "待订阅", \
+        state.status["feeds"][source]
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+    return got
+
+_got_okx = asyncio.run(_venue_scenario(
+    "欧易", [{"coin": "ONLYOKX", "price_source": "欧易"}],
+    [json.dumps({"data": [{"instId": "ONLYOKX-USDT-SWAP",
+                           "last": "3.21"}]}), "pong"],
+    [],
+    {"op": "subscribe", "args": [{"channel": "tickers",
+                                  "instId": "ONLYOKX-USDT-SWAP"}]}))
+assert ("欧易", {"ONLYOKX": 3.21}) in _got_okx, _got_okx
+_got_bg = asyncio.run(_venue_scenario(
+    "Bitget", [{"coin": "ONLYBG", "price_source": "Bitget"}],
+    [json.dumps({"action": "snapshot",
+                 "data": [{"instId": "ONLYBGUSDT", "lastPr": "7.65"}]}),
+     "pong"],
+    [],
+    {"op": "subscribe", "args": [{"instType": "USDT-FUTURES",
+                                  "channel": "ticker",
+                                  "instId": "ONLYBGUSDT"}]}))
+assert ("Bitget", {"ONLYBG": 7.65}) in _got_bg, _got_bg
+# summary pill state aggregates venues
+assert set(state.status["feed"]["venues"]) >= {"欧易", "Bitget"}
+
+# reconnect: drop -> backoff -> resubscribe on okx
+async def _okx_reconnect():
+    board = [{"coin": "ONLYOKX", "price_source": "欧易"}]
+    ws1 = _FakeWS2([ConnectionError("drop")])
+    ws2 = _FakeWS2([json.dumps(
+        {"data": [{"instId": "ONLYOKX-USDT-SWAP", "last": "3.30"}]})])
+    conns = [ws1, ws2]
+    async def factory(proxy):
+        if conns: return conns.pop(0)
+        raise ConnectionError("still down")
+    async def on_prices(prices, src): pass
+    vf = feed.VenueFeed("欧易", on_prices, connect_factory=factory,
+                        desired_provider=lambda: feed.desired_map(board,
+                                                                  "欧易"),
+                        proxy_provider=lambda: "")
+    task = asyncio.create_task(vf.run())
+    await asyncio.sleep(0.3)
+    assert state.status["feeds"]["欧易"]["state"] == "已断开"
+    await asyncio.sleep(1.6)          # backoff 1s -> reconnect+resubscribe
+    assert ws2.sent and ws2.sent[0]["op"] == "subscribe", ws2.sent
+    assert state.status["feeds"]["欧易"]["connected"] is True
+    task.cancel()
+    try: await task
+    except asyncio.CancelledError: pass
+asyncio.run(_okx_reconnect())
+
+# feed flush respects source assignment: okx tick must not touch a
+# binance-sourced signal of the same coin, and vice versa
+assert db.insert({"id": "tg:feed:okx", "source": "tg", "source_name": "测试",
+                  "coin": "ONLYOKX", "direction": "long", "entry": [3.0],
+                  "sl": 2.5, "tp": [4.0], "signal_time": now,
+                  "price_source": "欧易"})
+asyncio.run(app_main.on_feed_prices({"ONLYOKX": 3.21}, "欧易"))
+assert db.get("tg:feed:okx")["price"] == 3.21
+assert db.get("tg:feed:okx")["price_source"] == "欧易"
+asyncio.run(app_main.on_feed_prices({"ONLYOKX": 9.99}, "币安"))
+assert db.get("tg:feed:okx")["price"] == 3.21   # stale binance tick ignored
+db.clear_board()
+print("okx/bitget feeds ok")
 
 # 11) copy-coin icon present in page
 html = open(os.path.join(os.path.dirname(os.path.dirname(
@@ -740,5 +864,8 @@ assert "data-price-for" in html and "data-dist-for" in html
 assert "onPrices" in html and "applyPrices" in html
 assert "addEventListener('prices'" in html
 assert "data-source-for" in html and "price_source" in html
+# three-venue feed status: pill marks + per-venue overview rows
+assert "vmark" in html and "STATUS.feeds" in html
+assert "行情流" in html and "走 20 秒轮询兜底" in html
 print("frontend hooks ok")
 print("ALL SELFTESTS PASSED")

@@ -357,12 +357,20 @@ function renderOverview(){
  for(const k of['tg','kol']){
   const st=STATUS[k]||{};
   $('st-'+k+'-d').textContent=st.state+(st.last_signal?' · 最近信号 '+ago(st.last_signal):'');}
- $('status-table').innerHTML=['tg','kol','feed'].map(k=>{
+ const feedRows=['币安','欧易','Bitget'].map(src=>{
+  const st=(STATUS.feeds||{})[src]||{};const ok=st.state=='已连接';
+  const note=ok?('订阅 '+(st.symbols||0)+' 个币种 · 最新价逐秒')
+    :st.state=='已断开'?'已断开，该家币种走 20 秒轮询兜底':'暂无该家负责的币种';
+  return `<tr><td>${src}行情流</td>
+  <td><span class="tag ${ok?'good':st.state=='待订阅'?'':'bad'}">${esc(st.state||'—')}</span>
+  ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
+  <td style="color:#8a94a6;width:180px">${note}</td></tr>`;}).join('');
+ $('status-table').innerHTML=['tg','kol'].map(k=>{
   const st=STATUS[k]||{};const ok=st.state=='已连接';
-  return `<tr><td>${k=='tg'?'Telegram 监听':k=='kol'?'观潮轮询':'币安行情流'}</td>
+  return `<tr><td>${k=='tg'?'Telegram 监听':'观潮轮询'}</td>
   <td><span class="tag ${ok?'good':'bad'}">${esc(st.state||'—')}</span>
   ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
-  <td style="color:#8a94a6;width:180px">${k=='feed'?('订阅 '+(st.symbols||0)+' 个币种 · 最新价'):(st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号')}</td></tr>`;}).join('');
+  <td style="color:#8a94a6;width:180px">${st.last_signal?'最近信号 '+ago(st.last_signal):'尚无信号'}</td></tr>`;}).join('')+feedRows;
  const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};
  const reasons=Object.entries(dg.reject_reasons||{}).sort((a,b)=>b[1]-a[1])
@@ -402,9 +410,13 @@ async function refresh(){
  pr.title=rec.detail||'';
  pr.innerHTML=`<i></i>${esc(rec.label||'识别模式未知')}`;
  const fd=STATUS.feed||{};const pf=$('pill-feed');
- pf.className='pill '+(fd.connected?'ok':fd.state=='待订阅'?'':'bad');
- pf.title=fd.detail||'';
- pf.innerHTML=`<i></i>行情流 ${esc(fd.state||'未知')}${fd.connected?' · '+fd.symbols+' 币':''}`;
+ const venues=fd.venues||STATUS.feeds||{};
+ const vmark=src=>{const v=venues[src]||{};
+  return src+(v.connected?'✓':v.state=='已断开'?'✗':'—');};
+ const anyDown=['币安','欧易','Bitget'].some(s=>(venues[s]||{}).state=='已断开');
+ pf.className='pill '+(anyDown?'bad':fd.connected?'ok':'');
+ pf.title=(fd.detail||'')+'\n✓已连接逐秒 · ✗已断开走20秒轮询 · —无该家币种';
+ pf.innerHTML=`<i></i>行情流 ${['币安','欧易','Bitget'].map(vmark).join(' ')}`;
  if(VIEW=='overview')renderOverview();
  if(['all','tg','kol'].includes(VIEW))renderList();
  updateBatchBar();}
