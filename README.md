@@ -288,3 +288,19 @@
   username 字段名。
 - 更新后重新去设置页点「测试登录」；若仍失败，把新的诊断摘要
   整段回传。
+
+## v4.20 观潮自动登录真实接口
+- 浏览器抓包确认真实登录接口：`POST /api/v1/quant/login`，JSON
+  body 字段为 `username`（填邮箱）+ `password`，带 origin/referer
+  同源头。本版把它作为自动登录第一候选直接尝试，成功取
+  observatory_session cookie 并以 /auth/me 验证昵称，之后会话
+  过期自动续期，不再需要手动粘贴 cookie。
+- 第一候选不通时才跑探测兜底：站点是 Flutter Web 应用
+  （main.dart.js），兜底含 main.dart.js 全文扫描、关键词上下文
+  诊断（脱敏）、拆分字符串重组、api 前缀组合、字段名变体
+  email/username/account × JSON/form。
+- 仍失败时诊断与设置页提示人工抓包路径：浏览器 F12 → 网络
+  （Network）面板手动登录一次，把登录请求 URL 与方法发回。
+- 更新后去设置页确认观潮邮箱密码已填，点「测试登录」；成功
+  显示昵称且 cookie 来源变「自动登录」即完成。诊断/日志不记录
+  密码值。

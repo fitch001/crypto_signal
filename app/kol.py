@@ -12,6 +12,15 @@ v4.19: 用户实测 v4.18 动态发现为空 (SPA 登录接口藏在 JS bundle),
 (上限 30 个 JS), 扫字符串字面量/模板拼接/字符串拼接/baseURL 组合/
 fetch·axios 调用路径; 诊断列 JS 文件数与含 login 的路径片段原文;
 POST 返回 405 的路径再试 form/PUT/GET 变体并记录 Allow 头。
+v4.20: 用户 v4.19 诊断实锤站点是 Flutter Web (main.dart.js 等),
+Dart 编译产物字符串拆分/拼接, 常规正则扫不到 login 片段。专项:
+main.dart.js 全文扫描 (上限放宽, 含 deferred part 文件), 关键词
+上下文片段进诊断 (脱敏, 每类最多 10 条), 相邻字符串字面量重组
+(拆分字符串拼回), api 前缀常量 + login 路径片段组合构造候选,
+字段名变体 email/username/account × JSON/form; 仍无果时诊断与
+设置页提示浏览器 F12 网络面板人工抓登录请求。用户随后抓包确认
+真实接口 POST /api/v1/quant/login (username 字段), 本版作为第一
+候选直接登录, Flutter/SPA 探测扫描降级为失败兜底。
 """
 import asyncio, logging, re, time
 from collections import deque
@@ -30,6 +39,10 @@ _login_lock = asyncio.Lock()
 _last_auto_attempt = 0.0      # monotonic, 自动续期退避用
 AUTO_MIN_INTERVAL = 300       # 自动重新登录最短间隔 (秒), 测试按钮不受限
 
+# 用户 2026-12-18 浏览器抓包确认的真实登录接口: POST JSON
+# {"username": 邮箱, "password": 密码}, 带 origin/referer 同源头。
+# 作为第一候选直接尝试, 成功即不再跑 Flutter/SPA 探测扫描。
+_KNOWN_LOGIN = ("POST", "/api/v1/quant/login", "json-user")
 # 动态发现不到时的已知候选 (含恒 401 的旧接口, 排最后作对照)
 _KNOWN_PATHS = [
     "/api/auth/login", "/api/v1/quant/auth/login",
@@ -53,7 +66,17 @@ _CALL_RE = re.compile(
     r"""\s*\(\s*['"`]([^'"`]+)['"`]""")
 MAX_JS_FILES = 30             # 深挖 JS 上限 (含 chunk)
 MAX_JS_CHARS = 3_000_000      # 单个 JS 扫描上限
-MAX_ATTEMPTS = 28             # 登录尝试上限 (含 405 变体)
+MAX_ATTEMPTS = 40             # 登录尝试上限 (含 405/字段名变体)
+# v4.20 Flutter 专项: main.dart.js 全文扫描 (Dart 编译产物数 MB)
+MAX_DART_CHARS = 12_000_000
+FLUTTER_KEYWORDS = ["/api", "auth", "login", "signin", "quant",
+                    "observatory", "zhixing"]
+_PART_RE = re.compile(r"main\.dart\.js_\d+\.part\.js")
+_DART_STR_RE = re.compile(r"""(["'])((?:\\.|(?!\1)[^\\]){0,300})\1""")
+# 登录字段名变体: kind -> 账号字段名 (form* 走表单编码, 其余 JSON)
+_FIELD_KINDS = {"json": "email", "json-user": "username",
+                "json-account": "account", "form": "email",
+                "form-user": "username", "form-account": "account"}
 
 
 def _headers(cookie=None):
@@ -62,7 +85,7 @@ def _headers(cookie=None):
     h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                        "AppleWebKit/537.36 (KHTML, like Gecko) "
                        "Chrome/124.0 Safari/537.36",
-         "Referer": BASE + "/"}
+         "Referer": BASE + "/", "Origin": BASE}
     use = _cookie if cookie is None else cookie
     if use:
         h["Cookie"] = use
@@ -245,6 +268,122 @@ def discover_paths(html_texts):
     return scan_texts(html_texts)[0]
 
 
+def _sanitize_ctx(s, secrets=()):
+    """诊断上下文脱敏: 去控制字符/折叠空白, 抹掉用户账密原文。"""
+    out = re.sub(r"[^\x20-\x7e\u4e00-\u9fff]+", " ", str(s))
+    out = re.sub(r"\s+", " ", out).strip()
+    for secret in secrets:
+        if not secret:
+            continue
+        secret = str(secret)
+        if len(secret) >= 2:
+            out = out.replace(secret, "<redacted>")
+        else:
+            out = re.sub(r"(?<![\w])" + re.escape(secret) + r"(?![\w])",
+                         "<redacted>", out)
+    return out
+
+
+def keyword_contexts(text, keywords=FLUTTER_KEYWORDS, secrets=(),
+                     per_kw=10, span=80):
+    """关键词上下文片段 (前后各 span 字), 每类最多 per_kw 条去重。
+
+    main.dart.js 是 Dart 编译产物, 路径常拆分/拼接, 正则拼不出时
+    把关键词周边源码原文进诊断, 用户回传即可人工拼出真实接口。
+    """
+    result = {}
+    low = text.lower()
+    for kw in keywords:
+        ctxs, last_pos = [], -10 ** 9
+        start = 0
+        while len(ctxs) < per_kw:
+            pos = low.find(kw, start)
+            if pos < 0:
+                break
+            start = pos + len(kw)
+            if pos - last_pos < span:   # 与上一条上下文大面积重叠, 跳过
+                continue
+            ctx = _sanitize_ctx(
+                text[max(0, pos - span):pos + len(kw) + span], secrets)
+            if ctx and ctx not in ctxs:
+                ctxs.append(ctx)
+                last_pos = pos
+        if ctxs:
+            result[kw] = ctxs
+    return result
+
+
+def _unescape_dart(s):
+    return (s.replace("\\/", "/").replace('\\"', '"')
+             .replace("\\'", "'").replace("\\n", " ")
+             .replace("\\r", " ").replace("\\t", " ")
+             .replace("\\\\", "\\"))
+
+
+def dart_strings(text):
+    """Dart 编译 JS 里的字符串字面量: [(位置, 值, 结束位置)]。"""
+    return [(m.start(), _unescape_dart(m.group(2)), m.end())
+            for m in _DART_STR_RE.finditer(text)]
+
+
+def flutter_candidates(text):
+    """扫 main.dart.js 全文构造登录候选: (候选, api 前缀, login 片段)。
+
+    Dart 字符串常以完整字面量存在, 也可能拆成相邻字面量
+    (如 "auth/" "log" "in" 或常量数组), 故: 完整字面量归一化 +
+    相邻字面量重组 (间隔仅标点/空白) + api 前缀常量与 login
+    路径片段两两组合。
+    """
+    lits = dart_strings(text)
+    prefixes, suffixes, candidates = [], [], []
+
+    def add_cand(raw):
+        p = _norm_candidate(raw)
+        if p and p not in candidates:
+            candidates.append(p)
+
+    for _pos, val, _end in lits:
+        s = val.strip()
+        if not s or len(s) > 200 or " " in s:
+            continue
+        low = s.lower()
+        if ("api" in low or "quant" in low) and "/" in s \
+                and "login" not in low and "signin" not in low:
+            b = _norm_base(s)
+            if b and b not in prefixes:
+                prefixes.append(b)
+        if ("login" in low or "signin" in low or "sign-in" in low) \
+                and not any(x in low for x in
+                            ("logout", "register", ".js", ".png")):
+            if s not in suffixes:
+                suffixes.append(s)
+            add_cand(s)
+    # 相邻字面量重组: 拆分字符串拼回 (间隔仅 ,+[]() 空白等标点)
+    for i in range(len(lits)):
+        joined = lits[i][1]
+        for j in range(i + 1, min(i + 4, len(lits))):
+            gap = text[lits[j - 1][2]:lits[j][0]]
+            if len(gap) > 30 or re.search(r"[\w$]", gap):
+                break
+            joined += lits[j][1]
+            if len(joined) > 200:
+                break
+            if re.search(r"(login|signin)", joined, re.I):
+                if joined not in suffixes:
+                    suffixes.append(joined)
+                add_cand(joined)
+    # api 前缀常量 + login 片段组合 (片段已含 /api 的不重复拼)
+    known = ["/api/v1", "/api", "/quant/api", "/api/quant",
+             "/api/v1/quant"]
+    for suf in suffixes:
+        rel = suf.strip().lstrip("/")
+        if rel.lower().startswith(("api/", "quant/")):
+            continue
+        for b in prefixes + [k for k in known if k not in prefixes]:
+            add_cand(b.rstrip("/") + "/" + rel)
+    return candidates, prefixes, suffixes
+
+
 def _same_origin(url):
     return urlparse(url).netloc == urlparse(BASE).netloc
 
@@ -284,13 +423,16 @@ def chunk_urls(js_text, js_url):
     return sorted(out, key=_js_priority)
 
 
-async def _discover(client):
+async def _discover(client, secrets=()):
     """抓首页/登录页 + 全部 JS (含 chunk 顺藤摸瓜), 返回候选路径。
 
     诊断记录 JS 文件数/文件名与含 login 的片段原文, 失败回传即可
-    人工定位真实接口 (片段来自站点源码, 不含账密)。
+    人工定位真实接口 (片段来自站点源码, 不含账密)。Flutter 站点
+    (main.dart.js) 另做全文专项扫描: 关键词上下文进诊断 + 拆分
+    字符串重组 + api 前缀组合构造候选。
     """
     texts, queue, seen = [], [], set()
+    dart_texts = []                   # main.dart.js / part 文件全文
 
     def enqueue(urls):
         for url in sorted(urls, key=_js_priority):
@@ -325,35 +467,151 @@ async def _discover(client):
     while queue and len(fetched) < MAX_JS_FILES:
         url = queue.pop(0)
         try:
-            r = await client.get(url, headers=_headers(), timeout=10)
+            r = await client.get(url, headers=_headers(), timeout=30)
         except Exception:
             continue
         if r.status_code != 200:
             continue
-        fetched.append(urlparse(url).path.rsplit("/", 1)[-1])
-        body = r.text[:MAX_JS_CHARS]
+        name = urlparse(url).path.rsplit("/", 1)[-1]
+        fetched.append(name)
+        if name == "main.dart.js" or _PART_RE.fullmatch(name):
+            body = r.text[:MAX_DART_CHARS]   # Flutter 全文扫描
+            dart_texts.append(body)
+        else:
+            body = r.text[:MAX_JS_CHARS]
         texts.append(body)
         enqueue(chunk_urls(body, url))
+        # Flutter deferred part 文件常由代码拼接引用, 补抓
+        for part in _PART_RE.findall(body):
+            enqueue([urljoin(url, part)])
     names = ", ".join(fetched)
     _diag.append(f"JS 文件: 抓到 {len(fetched)} 个"
                  + (f" ({names[:500]})" if names else ""))
     paths, fragments = scan_texts(texts)
     if fragments:
         _diag.append("含 login/signin 的路径片段 (站点源码原文):")
-        _diag.extend(f"  {f[:160]}" for f in fragments[:15])
+        _diag.extend(f"  {_sanitize_ctx(f, secrets)[:160]}"
+                     for f in fragments[:15])
     else:
         _diag.append("含 login/signin 的路径片段: 无")
+    if dart_texts:
+        dart_all = "\n".join(dart_texts)
+        _diag.append(f"Flutter 应用: main.dart.js 全文扫描 "
+                     f"{len(dart_all)} 字 ({len(dart_texts)} 个文件)")
+        fcands, prefixes, suffixes = flutter_candidates(dart_all)
+        _diag.append(f"Flutter api 前缀常量: {prefixes or '无'}")
+        _diag.append(f"Flutter login 路径片段: "
+                     f"{[_sanitize_ctx(s, secrets)[:120] for s in suffixes[:15]] or '无'}")
+        for kw, ctxs in keyword_contexts(dart_all,
+                                         secrets=secrets).items():
+            _diag.append(f"关键词上下文 [{kw}] (站点源码原文):")
+            _diag.extend(f"  ...{c}..." for c in ctxs)
+        # Flutter 构造候选更具体, 排在通用扫描候选前面
+        paths = fcands + [p for p in paths if p not in fcands]
     _diag.append(f"动态发现候选路径: {paths or '无'}")
     return paths
 
 
+async def _attempt_login(c, method, path, kind, email, password,
+                         discovered, attempts, tried):
+    """单次登录尝试; 成功写回 cookie 返回 True, 否则排入变体返回 False。
+
+    诊断只记方法/路径/状态码, 绝不记录密码值。
+    """
+    global _cookie, _nickname
+    try:
+        if kind == "get":
+            r = await c.get(BASE + path, headers=_headers(""),
+                            params={"email": email,
+                                    "password": password})
+        elif kind.startswith("form"):
+            r = await c.request(
+                method, BASE + path, headers=_headers(""),
+                data={_FIELD_KINDS[kind]: email,
+                      "password": password})
+        else:
+            r = await c.request(
+                method, BASE + path, headers=_headers(""),
+                json={_FIELD_KINDS.get(kind, "email"): email,
+                      "password": password})
+    except Exception as e:
+        _diag.append(f"{method} {path} ({kind}) -> 异常 "
+                     f"{str(e)[:80]}")
+        return False
+    cookie = _cookie_header(c)
+    allow = r.headers.get("allow", "")
+    _diag.append(f"{method} {path} ({kind}) -> {r.status_code}"
+                 + (f" Allow: {allow}" if allow else "")
+                 + ("，已下发 cookie" if cookie else ""))
+    if r.status_code == 405:
+        # 路径存在但方法不对 (如 /quant/api/auth/login):
+        # 立刻试 form 编码 POST / PUT / GET 带参变体
+        variants = [("POST", path, "form"),
+                    ("PUT", path, "json"),
+                    ("GET", path, "get")]
+        for v in reversed(variants):
+            if v not in tried:
+                attempts.appendleft(v)
+        return False
+    if path in discovered and kind in _FIELD_KINDS and (
+            r.status_code in (400, 422)
+            or (r.status_code == 401 and kind == "json")):
+        # 字段名可能不是 email: 换 username/account 再试
+        # (401 也可能是字段名不对被当无此用户; 已知接口字段已
+        # 确认, 不在 discovered 里, 不会多打)
+        enc = "form" if kind.startswith("form") else "json"
+        for v in reversed([("POST", path, f"{enc}-user"),
+                           ("POST", path, f"{enc}-account")]):
+            if v not in tried:
+                attempts.appendleft(v)
+    if r.status_code >= 400 and not cookie:
+        return False
+    ok, nick, me_status = await _me(c, cookie="")
+    _diag.append(f"  /auth/me 验证 -> {me_status}")
+    if ok and cookie:
+        _cookie = cookie
+        _nickname = nick
+        now = int(time.time())
+        config.save({"kol_cookie": cookie,
+                     "kol_cookie_source": "auto",
+                     "kol_last_login_at": now})
+        _set_kol("已连接",
+                 f"自动登录成功（{nick or email}）",
+                 cookie_source="auto", last_login_at=now,
+                 nickname=nick, diag="\n".join(_diag))
+        log.info("观潮自动登录成功 path=%s kind=%s nickname=%s",
+                 path, kind, nick)
+        return True
+    # 该路径下发的 cookie 无效, 清掉避免污染下一次尝试
+    try:
+        c.cookies.clear()
+    except Exception:
+        pass
+    return False
+
+
 async def _try_auto_login(cfg, transport=None):
-    """逐个候选路径尝试表单登录; 成功写回 cookie 并返回 True。"""
-    global _cookie, _nickname, _diag
+    """自动登录: 已知真实接口第一候选, 失败才探测扫描兜底。
+
+    第一候选 POST /api/v1/quant/login (username 字段, 用户抓包
+    确认); 不通再跑页面/JS/Flutter 动态发现逐个尝试。成功取
+    observatory_session 写回 config 并 /auth/me 验证。
+    """
+    global _diag
     _diag = []
     email, password = cfg.get("kol_email"), cfg.get("kol_password")
     async with _client(cfg, transport) as c:
-        discovered = await _discover(c)
+        attempts, tried = deque([_KNOWN_LOGIN]), set()
+        while attempts and len(tried) < MAX_ATTEMPTS:
+            method, path, kind = attempts.popleft()
+            if (method, path, kind) in tried:
+                continue
+            tried.add((method, path, kind))
+            if await _attempt_login(c, method, path, kind, email,
+                                    password, (), attempts, tried):
+                return True
+        # 已知接口不通: 动态发现 (含 Flutter 全文扫描) 兜底
+        discovered = await _discover(c, secrets=(email, password))
         candidates = discovered + [p for p in _KNOWN_PATHS
                                    if p not in discovered]
         attempts = deque()
@@ -361,76 +619,20 @@ async def _try_auto_login(cfg, transport=None):
             attempts.append(("POST", path, "json"))
         for path in discovered:      # 表单路径再试 form 编码
             attempts.append(("POST", path, "form"))
-        tried = set()
         while attempts and len(tried) < MAX_ATTEMPTS:
             method, path, kind = attempts.popleft()
             if (method, path, kind) in tried:
                 continue
             tried.add((method, path, kind))
-            try:
-                if kind == "json":
-                    r = await c.request(
-                        method, BASE + path, headers=_headers(""),
-                        json={"email": email, "password": password})
-                elif kind == "json-user":   # 字段名可能是 username
-                    r = await c.request(
-                        method, BASE + path, headers=_headers(""),
-                        json={"username": email, "password": password})
-                elif kind == "get":
-                    r = await c.get(BASE + path, headers=_headers(""),
-                                    params={"email": email,
-                                            "password": password})
-                else:
-                    r = await c.request(
-                        method, BASE + path, headers=_headers(""),
-                        data={"email": email, "password": password})
-            except Exception as e:
-                _diag.append(f"{method} {path} ({kind}) -> 异常 "
-                             f"{str(e)[:80]}")
-                continue
-            cookie = _cookie_header(c)
-            allow = r.headers.get("allow", "")
-            _diag.append(f"{method} {path} ({kind}) -> {r.status_code}"
-                         + (f" Allow: {allow}" if allow else "")
-                         + ("，已下发 cookie" if cookie else ""))
-            if r.status_code == 405:
-                # 路径存在但方法不对 (如 /quant/api/auth/login):
-                # 立刻试 form 编码 POST / PUT / GET 带参变体
-                variants = [("POST", path, "form"),
-                            ("PUT", path, "json"),
-                            ("GET", path, "get")]
-                for v in reversed(variants):
-                    if v not in tried:
-                        attempts.appendleft(v)
-                continue
-            if r.status_code in (400, 422) and kind == "json" \
-                    and path in discovered:
-                v = ("POST", path, "json-user")
-                if v not in tried:
-                    attempts.appendleft(v)
-            if r.status_code >= 400 and not cookie:
-                continue
-            ok, nick, me_status = await _me(c, cookie="")
-            _diag.append(f"  /auth/me 验证 -> {me_status}")
-            if ok and cookie:
-                _cookie = cookie
-                _nickname = nick
-                now = int(time.time())
-                config.save({"kol_cookie": cookie,
-                             "kol_cookie_source": "auto",
-                             "kol_last_login_at": now})
-                _set_kol("已连接",
-                         f"自动登录成功（{nick or email}）",
-                         cookie_source="auto", last_login_at=now,
-                         nickname=nick, diag="\n".join(_diag))
-                log.info("观潮自动登录成功 path=%s kind=%s nickname=%s",
-                         path, kind, nick)
+            if await _attempt_login(c, method, path, kind, email,
+                                    password, discovered, attempts,
+                                    tried):
                 return True
-            # 该路径下发的 cookie 无效, 清掉避免污染下一次尝试
-            try:
-                c.cookies.clear()
-            except Exception:
-                pass
+    _diag.append("仍未定位登录接口。下一步人工抓包: 浏览器打开观潮站"
+                 "并登录, 按 F12 打开开发者工具 → 网络 (Network) "
+                 "面板, 找到登录那条请求 (通常含 login/auth), 把请求"
+                 " URL 与方法发回即可针对性接入; 在此之前可继续用"
+                 "手动粘贴 cookie 兜底。")
     log.warning("观潮自动登录失败, 尝试记录:\n%s", "\n".join(_diag))
     return False
 

@@ -373,6 +373,7 @@ textarea{min-height:150px;line-height:1.6}
       <div class="hint" id="kol-login-status">填好邮箱密码点「测试登录」；成功后 cookie 自动保存，会话过期自动重新登录。</div>
       <label>Cookie（备用）</label><input id="kol_cookie" placeholder="自动登录失败时粘 observatory_session 值（手动兜底）">
       <div class="hint" id="kol-login-diag" style="white-space:pre-wrap"></div>
+      <div class="hint">自动登录仍失败时可人工抓包定位：浏览器打开观潮站，按 F12 打开开发者工具 → 网络（Network）面板，手动登录一次，找到登录请求（通常含 login/auth），把请求 URL 与方法发回即可针对性接入。</div>
       <label>轮询间隔（秒）</label><input id="kol_poll_secs" type="number" min="10">
       <div class="sec">代理（币安/TG/观潮/大模型共用）</div>
       <label>本地代理</label><input id="proxy" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7890，留空直连">

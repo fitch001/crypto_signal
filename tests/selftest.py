@@ -1471,7 +1471,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.19", state.VERSION
+assert state.VERSION == "4.20", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1744,4 +1744,110 @@ finally:
     config.save = _orig_save
     kol._cookie = ""; kol._last_auto_attempt = 0
 print("v4.19 kol deep-discovery ok")
+
+# v4.20: 观潮 Flutter 专项探测 (main.dart.js 全文/拆分字符串/字段变体)
+assert "F12" in _html10 and "网络（Network）" in _html10
+# 单元: 拆分字符串重组 + api 前缀组合 + 关键词上下文脱敏
+_dart = ('var A=["https://kol.zhixing.icu/api/v2","auth/","log","in",'
+         '"observatory_session","quant"];'
+         'function f(){return A[0]+"/"+A[1]+A[2]+A[3]}'
+         'var hint="login with pw and a@b.c please";')
+_fc, _fp, _fs = kol.flutter_candidates(_dart)
+assert "/api/v2" in _fp, _fp
+assert "/api/v2/auth/login" in _fc, _fc
+_ctx = kol.keyword_contexts(_dart, secrets=("a@b.c", "pw"))
+assert _ctx.get("login") and _ctx.get("zhixing"), _ctx.keys()
+assert all("a@b.c" not in c and " pw " not in c
+           for cs in _ctx.values() for c in cs)
+assert all(len(cs) <= 10 for cs in _ctx.values())
+# Flutter 场景: 路径拆分藏在 main.dart.js, 字段名须 username 才通
+def _mock_flutter(request):
+    path = request.url.path
+    if path in ("/", "/login"):
+        return _httpx.Response(200, text=(
+            '<script src="flutter_bootstrap.js"></script>'
+            '<script src="main.dart.js"></script>'))
+    if path == "/flutter_bootstrap.js":
+        return _httpx.Response(200, text="/* flutter */")
+    if path == "/main.dart.js":
+        return _httpx.Response(200, text=_dart)
+    if path == "/api/v2/auth/login" and request.method == "POST":
+        body = json.loads(request.content or b"{}")
+        if body.get("username") == "a@b.c" \
+                and body.get("password") == "pw":
+            return _httpx.Response(200, json={"ok": True}, headers={
+                "set-cookie":
+                "observatory_session=flutter123; Path=/; HttpOnly"})
+        return _httpx.Response(422, json={"detail": "username required"})
+    if path == "/api/v1/auth/me":
+        if "observatory_session=flutter123" in \
+                request.headers.get("cookie", ""):
+            return _httpx.Response(200, json={"nickname": "红烧海豹头"})
+        return _httpx.Response(401, json={})
+    return _httpx.Response(404, json={})
+config.save = lambda updates: _saved_cfg.update(updates)
+try:
+    # 已知真实接口第一候选: POST /api/v1/quant/login username 字段,
+    # 带 origin/referer; 成功即不跑 Flutter/SPA 探测扫描
+    def _mock_known(request):
+        path = request.url.path
+        if path == "/api/v1/quant/login" and request.method == "POST":
+            assert request.headers.get("origin") == \
+                "https://kol.zhixing.icu", request.headers
+            assert request.headers.get("referer", "").startswith(
+                "https://kol.zhixing.icu")
+            body = json.loads(request.content or b"{}")
+            if body.get("username") == "a@b.c" \
+                    and body.get("password") == "pw" \
+                    and "email" not in body:
+                return _httpx.Response(200, json={"ok": True}, headers={
+                    "set-cookie":
+                    "observatory_session=known123; Path=/; HttpOnly"})
+            return _httpx.Response(401, json={})
+        if path == "/api/v1/auth/me":
+            if "observatory_session=known123" in \
+                    request.headers.get("cookie", ""):
+                return _httpx.Response(200, json={"nickname": "红烧海豹头"})
+            return _httpx.Response(401, json={})
+        return _httpx.Response(404, json={})
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    assert asyncio.run(kol.login(
+        _cfg_kol, transport=_httpx.MockTransport(_mock_known),
+        force=True))
+    assert kol._cookie == "observatory_session=known123"
+    _diag_known = kol.login_info()["diag"]
+    assert _diag_known.splitlines()[0] == \
+        "POST /api/v1/quant/login (json-user) -> 200，已下发 cookie", \
+        _diag_known
+    assert "JS 文件" not in _diag_known  # 成功即跳过探测扫描
+    assert "pw" not in _diag_known.replace("quant/login", "")
+    kol._cookie = ""; kol._last_auto_attempt = 0
+    assert asyncio.run(kol.login(
+        _cfg_kol, transport=_httpx.MockTransport(_mock_flutter),
+        force=True))
+    assert kol._cookie == "observatory_session=flutter123"
+    _diag20 = kol.login_info()["diag"]
+    assert "Flutter 应用: main.dart.js 全文扫描" in _diag20, _diag20
+    assert "关键词上下文 [login]" in _diag20
+    assert "Flutter api 前缀常量: ['/api/v2']" in _diag20
+    assert "POST /api/v2/auth/login (json-user) -> 200" in _diag20
+    assert "a@b.c" not in _diag20 and " pw " not in _diag20
+    # 全无果: 诊断明确提示 F12 人工抓包
+    def _mock_none(request):
+        if request.url.path in ("/", "/login"):
+            return _httpx.Response(200, text=(
+                '<script src="main.dart.js"></script>'))
+        if request.url.path == "/main.dart.js":
+            return _httpx.Response(200, text="var x=1;")
+        return _httpx.Response(404, json={})
+    kol._cookie = ""
+    assert not asyncio.run(kol._try_auto_login(
+        _cfg_kol, transport=_httpx.MockTransport(_mock_none)))
+    _diag_none = "\n".join(kol._diag)
+    assert "F12" in _diag_none and "网络 (Network)" in _diag_none
+    assert "手动粘贴 cookie" in _diag_none
+finally:
+    config.save = _orig_save
+    kol._cookie = ""; kol._last_auto_attempt = 0
+print("v4.20 kol flutter-discovery ok")
 print("ALL SELFTESTS PASSED")
