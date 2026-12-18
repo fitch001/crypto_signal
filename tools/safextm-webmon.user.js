@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      0.8.0
+// @version      0.9.0
 // @description  监控钻石VIP群与禁言发单群（2026-12-19 临时加交流群测试提取链路，测完摘除）：盯会话列表，新消息自动点开提取全文，送本地信号程序。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -75,7 +75,8 @@
     const items = document.querySelectorAll('.message-list-item');
     let bubbles = 0, contents = 0;
     for (const item of items) {
-      const bubble = item.querySelector('.Message');
+      const bubble = item.classList.contains('Message') ? item
+        : item.querySelector('.Message');
       if (!bubble) continue;
       bubbles++;
       const senderEl = bubble.querySelector('.message-title-name');
