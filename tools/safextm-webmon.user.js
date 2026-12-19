@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.3.0
+// @version      1.4.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -109,12 +109,12 @@
     return Object.entries(c).map(([k, v]) => k + '×' + v).join('；');
   }
 
-  async function harvest(chat, sendLast) {
+  async function harvest(chat, sendLast, force) {
    try {
     const msgs = extractMessages(chat);
     if (!baselined.has(chat)) console.log('[webmon] 提取', chat, msgs.length, '条');
     if (!msgs.length) return;
-    if (!baselined.has(chat)) {
+    if (!baselined.has(chat) && !force) {
       // 首次打开：已有消息只记基线不发送；若因未读触发，补发最后 sendLast 条
       const want = sendLast;
       const tail = want > 0 ? msgs.slice(-Math.min(want, 10)) : [];
@@ -126,7 +126,7 @@
       console.log('[webmon] 基线', chat, msgs.length, '补发', tail.length, '入库', ins);
       return;
     }
-    const fresh = msgs.filter(m => !seen.has(m.key) &&
+    const fresh = force ? msgs.slice(-50) : msgs.filter(m => !seen.has(m.key) &&
       (!midOf(m) || !maxId[chat] || midOf(m) > maxId[chat]));
     if (!fresh.length) return;
     fresh.forEach(m => seen.add(m.key));
@@ -206,6 +206,16 @@
         return m ? m.outerHTML.replace(/src="data:[^"]*"/g, 'src="data:..."').slice(0, 3000) : ''; })(),
     });
   }
+
+  // 手动重发当前打开群的全部可见消息（诊断过滤用）：控制台输入 webmonResend()
+  window.webmonResend = async () => {
+    const chat = openChatTitle();
+    if (!chat) { console.log('[webmon] 先点开钻石VIP或禁言发单群再运行 webmonResend()'); return; }
+    console.log('[webmon] 手动重发', chat);
+    baselined.add(chat);
+    await harvest(chat, 0, true);
+  };
+  console.log('[webmon] 脚本 v1.4 已加载，诊断重发命令: webmonResend()');
 
   let timer = null;
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 800); })
