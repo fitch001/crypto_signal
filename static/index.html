@@ -485,6 +485,9 @@ function show(v){VIEW=v;
  if(v=='overview')renderOverview();
  updateBatchBar();}
 function fmt(x){if(x==null)return'未提供';return Array.isArray(x)?(x.length?x.join(' / '):'未提供'):x;}
+function fmtClock(t){if(!t)return'';const d=new Date(t*1000);
+ const p=n=>String(n).padStart(2,'0');
+ return (d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
 function ago(t){const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.floor(s)+'秒前';
  if(s<3600)return Math.floor(s/60)+'分钟前';return (s/3600).toFixed(1)+'小时前';}
 function esc(s){return String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
@@ -583,7 +586,7 @@ function card(s){
  const sel=SELECTED.has(s.id);
  return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}${liveBadge(s)}
  <span class="tag src">${s.source=='tg'?'TG':s.source=='safextm'?'SafeXTM':'观潮'} · ${esc(s.source_name||'')}</span>
- <span class="time">${ago(s.signal_time)}</span></div>
+ <span class="time" title="消息时间">${fmtClock(s.signal_time)} · ${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
  <div class="levels"><span>入场 <b>${fmt(s.entry)}</b>${s.entry_estimated?' <span class="tag mid" title="市价单无明确点位，按消息时间的交易所价估算，后续补充可修正">市价估算</span>':''}</span><span>止损 <b>${fmt(s.sl)}</b></span>
  <span>止盈 <b>${fmt(s.tp)}</b></span>

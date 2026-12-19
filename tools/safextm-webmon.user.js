@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.5.0
+// @version      1.6.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -92,15 +92,34 @@
       clone.querySelectorAll('.MessageMeta, .message-time').forEach(e => e.remove());
       let text = clean(clone.textContent);
       if (!text || text.length < 2) continue;
-      const time = clean((bubble.querySelector('.message-time') || {}).textContent);
+      const timeEl = bubble.querySelector('.message-time');
+      const time = clean((timeEl || {}).textContent);
       const mid = item.getAttribute('data-message-id') || bubble.getAttribute('data-message-id') || '';
       msgs.push({ key: mid ? 'mid' + mid : hash(chat + '|' + time + '|' + text),
-                  sender: lastSender, text, time });
+                  sender: lastSender, text, time,
+                  ts: parseMsgTime(timeEl, time) });
     }
     if (!contents) console.log('[webmon] 提取诊断', chat, '消息项', items.length, '气泡', bubbles, '正文', contents);
     const uniq = [], ks = new Set();
     for (const m of msgs) if (!ks.has(m.key)) { ks.add(m.key); uniq.push(m); }
     return uniq;
+  }
+
+  // 消息本身的时间 -> epoch 秒。优先 .message-time 的 title 全日期，
+  // 否则解析 HH:MM（今天，晚于当前时刻则算昨天）
+  function parseMsgTime(el, text) {
+    const title = el && (el.getAttribute('title') || '');
+    if (title) {
+      const d = new Date(title);
+      if (!isNaN(d)) return Math.floor(d.getTime() / 1000);
+    }
+    const m = (text || '').match(/(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    const now = new Date();
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(),
+                       +m[1], +m[2]);
+    if (d.getTime() > now.getTime() + 5 * 60000) d.setDate(d.getDate() - 1);
+    return Math.floor(d.getTime() / 1000);
   }
 
   function summarize(results) {
@@ -216,7 +235,7 @@
     baselined.add(chat);
     await harvest(chat, 0, true);
   };
-  console.log('[webmon] 脚本 v1.5 已加载，诊断重发命令: webmonResend()');
+  console.log('[webmon] 脚本 v1.6 已加载，诊断重发命令: webmonResend()');
 
   let timer = null;
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 800); })

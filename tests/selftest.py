@@ -1469,7 +1469,7 @@ assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.35", state.VERSION
+assert state.VERSION == "4.36", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1997,3 +1997,14 @@ _html35 = open(os.path.join(os.path.dirname(os.path.dirname(
 for _h35 in ('data-view="safextm"', 'cnt-safextm', "safextm:'SafeXTM 信号'"):
     assert _h35 in _html35, _h35
 print("v4.35 safextm tab ok")
+
+
+# v4.36 消息时间标注
+_html36 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
+assert "fmtClock(s.signal_time)" in _html36
+_script36 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "tools", "safextm-webmon.user.js"),
+    encoding="utf-8").read()
+assert "parseMsgTime" in _script36 and "ts: parseMsgTime" in _script36
+print("v4.36 message time ok")
