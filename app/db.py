@@ -45,6 +45,9 @@ def conn():
             _conn.execute("ALTER TABLE signals ADD COLUMN entry_state TEXT")
             _conn.execute(
                 "ALTER TABLE signals ADD COLUMN entry_state_at REAL")
+        if "entry_estimated" not in cols:  # migrate pre-v4.31 databases
+            _conn.execute(
+                "ALTER TABLE signals ADD COLUMN entry_estimated INTEGER DEFAULT 0")
         _conn.commit()
     return _conn
 
@@ -325,3 +328,47 @@ def chat_clear(sid):
         c = conn()
         c.execute("DELETE FROM chats WHERE signal_id=?", (sid,))
         c.commit()
+
+
+import re as _re
+_SUPPLEMENT_RE = _re.compile(r"补充|補充|修正|更新|止损|止損|止盈|目标|目標|\bSL\b|\bTP\b", _re.I)
+_NEW_ORDER_RE = _re.compile(r"市价|市價|体验单|體驗單|新单|新單|挂单|掛單")
+
+
+def apply_supplement(sig: dict):
+    """后续补充修正估算卡：同来源+同币+同方向、4 小时内有市价估算
+    入场的卡，且本条带补充/止损/止盈等修正词又不是新单标记时，
+    把本条的入场/止损/止盈合并进原卡，返回原卡 id；否则 None。"""
+    text = sig.get("raw_text") or ""
+    if not (_SUPPLEMENT_RE.search(text) and not _NEW_ORDER_RE.search(text)):
+        return None
+    if not (sig.get("entry") or sig.get("sl") or sig.get("tp")):
+        return None
+    ts = sig.get("signal_time") or time.time()
+    with _lock:
+        c = conn()
+        r = c.execute(
+            """SELECT * FROM signals WHERE dismissed=0
+               AND entry_estimated=1 AND source_name=? AND coin=?
+               AND direction=? AND signal_time BETWEEN ? AND ?
+               ORDER BY signal_time DESC LIMIT 1""",
+            (sig.get("source_name"), sig.get("coin"), sig.get("direction"),
+             ts - 4 * 3600, ts)).fetchone()
+        if not r:
+            return None
+        old = _row(r)
+        fields = {}
+        if sig.get("entry"):
+            fields["entry"] = json.dumps(sig["entry"])
+            fields["entry_estimated"] = 0
+        if sig.get("sl"):
+            fields["sl"] = sig["sl"]
+        if sig.get("tp"):
+            fields["tp"] = json.dumps(sig["tp"])
+        if not fields:
+            return None
+        cols = ", ".join(f"{k}=?" for k in fields)
+        c.execute(f"UPDATE signals SET {cols} WHERE id=?",
+                  (*fields.values(), old["id"]))
+        c.commit()
+        return old["id"]

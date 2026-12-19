@@ -1519,7 +1519,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.30", state.VERSION
+assert state.VERSION == "4.31", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -2002,3 +2002,31 @@ async def _web23():
 asyncio.run(_web23())
 print("v4.23 webmon ingest ok")
 print("ALL SELFTESTS PASSED")
+
+
+# v4.31 市价单入场估算 + 后续补充修正
+import httpx as _httpx2
+def _pat_handler(request):
+    assert "klines" in str(request.url)
+    return _httpx2.Response(200, json=[[1700000000000, "10", "11", "9", "10.5", "1", 0]])
+_p, _src = asyncio.run(binance.price_at_time(
+    "RIVER", 1700000030, transport=_httpx2.MockTransport(_pat_handler)))
+assert _p == 10.5 and _src == "币安", (_p, _src)
+assert db.insert({"id": "est1", "source": "tg", "source_name": "Seven",
+                  "coin": "RIVER", "direction": "short", "entry": [],
+                  "raw_text": "#RIVER 市價進空", "signal_time": 1700000030})
+db.update("est1", entry="[10.5]", entry_estimated=1)
+_merged = db.apply_supplement(
+    {"source_name": "Seven", "coin": "RIVER", "direction": "short",
+     "entry": [10.2], "sl": 11.0, "tp": [9.0],
+     "raw_text": "补充：入场10.2 止损11 止盈9", "signal_time": 1700003600})
+assert _merged == "est1", _merged
+_row = db.get("est1")
+assert _row["entry"] == [10.2] and not _row["entry_estimated"]
+assert _row["sl"] == 11.0 and _row["tp"] == [9.0]
+# 新单标记不合并
+assert db.apply_supplement(
+    {"source_name": "Seven", "coin": "RIVER", "direction": "short",
+     "entry": [], "sl": 12.0, "tp": [],
+     "raw_text": "#RIVER 市價進空 止损12", "signal_time": 1700007200}) is None
+print("v4.31 estimated entry ok")

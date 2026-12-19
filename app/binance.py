@@ -319,7 +319,7 @@ def evaluate(sig, price, now=None):
             cand = "已止损"
         elif tp and price >= min(tp):
             cand = "已止盈"
-        elif not entry or price <= max(entry):
+        elif not entry or sig.get("entry_estimated") or price <= max(entry):
             cand = "已入场"
         else:
             cand = "未入场"
@@ -328,10 +328,66 @@ def evaluate(sig, price, now=None):
             cand = "已止损"
         elif tp and price <= max(tp):
             cand = "已止盈"
-        elif not entry or price >= min(entry):
+        elif not entry or sig.get("entry_estimated") or price >= min(entry):
             cand = "已入场"
         else:
             cand = "未入场"
     if state_rank(cand) > state_rank(prev):
         return dist, "已核验", cand, now
     return dist, "已核验", prev, prev_at
+
+
+async def price_at_time(coin, ts, proxy="", transport=None):
+    """消息时刻的交易所价（1 分钟 K 线收盘价），币安>欧易>Bitget。
+
+    市价单无明确点位时入场估算用。返回 (price, source)，
+    三家都拉不到返回 (None, None)，不猜价。"""
+    if not coin or not ts:
+        return None, None
+    minute = int(ts // 60 * 60)
+    kwargs = {"timeout": 10, "trust_env": False}
+    if proxy:
+        kwargs["proxy"] = proxy
+    if transport is not None:
+        kwargs["transport"] = transport
+    async with httpx.AsyncClient(**kwargs) as client:
+        for source in SOURCES:
+            for sym, div in candidates(coin).get(source, []):
+                try:
+                    if source == "币安":
+                        r = await client.get(
+                            f"{FAPI}/fapi/v1/klines",
+                            params={"symbol": sym, "interval": "1m",
+                                    "startTime": minute * 1000,
+                                    "endTime": (minute + 60) * 1000 - 1,
+                                    "limit": 1})
+                        rows = r.json() if r.status_code == 200 else []
+                        if rows:
+                            return float(rows[0][4]) / div, source
+                    elif source == "欧易":
+                        r = await client.get(
+                            f"{OKX}/api/v5/market/history-candles",
+                            params={"instId": sym, "bar": "1m",
+                                    "after": (minute + 60) * 1000,
+                                    "before": (minute - 60) * 1000,
+                                    "limit": 3})
+                        body = r.json() if r.status_code == 200 else {}
+                        for row in body.get("data") or []:
+                            if int(row[0]) // 1000 == minute:
+                                return float(row[4]) / div, source
+                    else:
+                        r = await client.get(
+                            f"{BITGET}/api/v2/mix/market/candles",
+                            params={"symbol": sym,
+                                    "productType": "USDT-FUTURES",
+                                    "granularity": "1m",
+                                    "startTime": minute * 1000,
+                                    "endTime": (minute + 60) * 1000 - 1,
+                                    "limit": 1})
+                        body = r.json() if r.status_code == 200 else {}
+                        rows = body.get("data") or []
+                        if rows:
+                            return float(rows[0][4]) / div, source
+                except Exception:
+                    continue
+    return None, None

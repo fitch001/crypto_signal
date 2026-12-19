@@ -9,11 +9,28 @@ log = logging.getLogger("signal-app.main")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
 
+async def fill_estimated_entry(sig, cfg):
+    """市价单无明确点位：入场默认按消息时间的交易所价估算并标注，
+    后续补充消息可修正（db.apply_supplement）。拉不到价下轮重试。"""
+    if sig.get("entry") or not sig.get("coin") or not sig.get("direction"):
+        return sig
+    price, source = await binance.price_at_time(
+        sig["coin"], sig.get("signal_time"), cfg.get("proxy", ""))
+    if price:
+        db.update(sig["id"], entry=json.dumps([price]), entry_estimated=1)
+        sig = {**sig, "entry": [price], "entry_estimated": 1}
+        log.info("市价单入场估算 [%s] %s %s @ %s (%s 消息时刻价)",
+                 sig.get("source_name"), sig["coin"], sig["direction"],
+                 price, source)
+    return sig
+
+
 async def verify_signal(sid):
     sig = db.get(sid)
     if not sig:
         return
     cfg = config.load()
+    sig = await fill_estimated_entry(sig, cfg)
     prices = await binance.fetch_prices_with_source(
         [sig.get("coin")], cfg.get("proxy", ""),
         known_sources={sig.get("coin"): sig.get("price_source")})
@@ -91,6 +108,8 @@ async def refresh_prices():
         coins, cfg.get("proxy", ""), known_sources=known)
     advanced = 0
     for sig in board:
+        if not sig.get("entry"):
+            sig = await fill_estimated_entry(sig, cfg)
         price, source = prices.get(sig.get("coin"), (None, None))
         if price is None and source:
             continue  # 请求失败轮：现价/来源标注保持不动

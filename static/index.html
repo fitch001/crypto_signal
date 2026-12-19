@@ -573,7 +573,7 @@ function card(s){
  <span class="tag src">${s.source=='tg'?'TG':s.source=='safextm'?'SafeXTM':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time">${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
- <div class="levels"><span>入场 <b>${fmt(s.entry)}</b></span><span>止损 <b>${fmt(s.sl)}</b></span>
+ <div class="levels"><span>入场 <b>${fmt(s.entry)}</b>${s.entry_estimated?' <span class="tag mid" title="市价单无明确点位，按消息时间的交易所价估算，后续补充可修正">市价估算</span>':''}</span><span>止损 <b>${fmt(s.sl)}</b></span>
  <span>止盈 <b>${fmt(s.tp)}</b></span>
  <span class="price"><span data-source-for="${s.id}">${s.price!=null?esc(s.price_source||'币安'):''}</span>现价 <b data-price-for="${s.id}">${s.price!=null?s.price:'—'}</b></span>
  <span data-dist-for="${s.id}">${dist} ${esc(s.verify||'')}</span></div>

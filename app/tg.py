@@ -263,6 +263,12 @@ async def _finish(sig, cfg):
                 if det.get(field):
                     sig[field] = det[field]
     sig.pop("_kind", None)
+    merged = db.apply_supplement(sig)
+    if merged:
+        log.info("TG 后续补充修正估算卡 [%s] -> %s", sig["source_name"], merged)
+        if _on_update:
+            await _on_update(merged)
+        return False
     if db.insert(sig):
         claimed = db.attach_orphan_events(sig)
         if claimed:
