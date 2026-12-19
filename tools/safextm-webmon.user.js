@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.4.0
+// @version      1.5.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
 // @connect      127.0.0.1
 // @run-at       document-idle
 // ==/UserScript==
@@ -208,14 +209,14 @@
   }
 
   // 手动重发当前打开群的全部可见消息（诊断过滤用）：控制台输入 webmonResend()
-  window.webmonResend = async () => {
+  unsafeWindow.webmonResend = async () => {
     const chat = openChatTitle();
     if (!chat) { console.log('[webmon] 先点开钻石VIP或禁言发单群再运行 webmonResend()'); return; }
     console.log('[webmon] 手动重发', chat);
     baselined.add(chat);
     await harvest(chat, 0, true);
   };
-  console.log('[webmon] 脚本 v1.4 已加载，诊断重发命令: webmonResend()');
+  console.log('[webmon] 脚本 v1.5 已加载，诊断重发命令: webmonResend()');
 
   let timer = null;
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 800); })
