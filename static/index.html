@@ -187,6 +187,14 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-wrap.rsi-on #chart-splitter{display:block}
 #rsi-wrap{display:none;position:relative;flex:0 0 auto;height:180px}
 #chart-wrap.rsi-on #rsi-wrap{display:block}
+#macd-wrap{display:none;position:relative;flex:0 0 auto;height:160px}
+#chart-wrap.macd-on #macd-wrap{display:block}
+#macd-box{width:100%;height:100%;cursor:grab}
+#macd-legend{position:absolute;top:6px;left:12px;z-index:5;font-size:12px;line-height:1.6;
+ color:#a9bccd;background:rgba(10,15,22,.78);backdrop-filter:blur(6px);
+ padding:3px 9px;border-radius:7px;pointer-events:none;
+ font-family:var(--mono);font-variant-numeric:tabular-nums}
+#macd-legend .dot{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
 #rsi-box{width:100%;height:100%;cursor:grab}
 #rsi-legend{position:absolute;top:6px;left:12px;z-index:5;font-size:12px;line-height:1.6;
  color:#a9bccd;background:rgba(10,15,22,.78);backdrop-filter:blur(6px);
@@ -360,6 +368,8 @@ textarea{min-height:150px;line-height:1.6}
         <label class="chart-study"><input type="checkbox" id="study-ema144" checked onchange="toggleStudy()"> EMA144</label>
         <label class="chart-study"><input type="checkbox" id="study-vol" checked onchange="toggleStudy()"> 成交量</label>
         <label class="chart-study"><input type="checkbox" id="study-rsi" checked onchange="toggleStudy()"> RSI</label>
+        <label class="chart-study"><input type="checkbox" id="study-bb" onchange="toggleStudy()"> 布林带</label>
+        <label class="chart-study"><input type="checkbox" id="study-macd" onchange="toggleStudy()"> MACD</label>
         <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
         <button class="btn ghost small" id="chart-latest-btn" onclick="chartBackToLatest()" title="回到最新 K 线并恢复价格自适应">回到最新</button>
       </div>
@@ -368,10 +378,11 @@ textarea{min-height:150px;line-height:1.6}
         <div id="chart-legend"></div>
         <div id="chart-splitter" title="拖动调整主图/副图高度，双击恢复默认"></div>
         <div id="rsi-wrap"><div id="rsi-box"></div><div id="rsi-legend"></div></div>
+        <div id="macd-wrap"><div id="macd-box"></div><div id="macd-legend"></div></div>
         <div id="chart-hint"></div>
       </div>
       <div id="chart-ops-hint" style="color:#7d8da3;font-size:12px;margin-top:6px">操作：滚轮缩放时间 · 价格轴上滚轮或 Ctrl+滚轮缩放价格 · 拖拽平移 · 双击复位</div>
-      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标 ATR通道(EMA20±2×ATR14)、EMA65、EMA144、成交量、RSI(14) 副图（30/50/70 参考线），工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮缩放时间、价格轴上滚轮或 Ctrl/Shift+滚轮缩放价格（Y 轴）、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。ATR/RSI/EMA 均为手写 Wilder 标准口径。RSI 看方向与衰竭（50 中轴、70/30 极端、背离），ATR 看波动与止损宽度（止损参考 1~1.5 倍 ATR）。</div>
+      <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标 ATR通道(EMA20±2×ATR14)、EMA65、EMA144、成交量、RSI(14) 副图（30/50/70 参考线）默认显示，布林带(20,2) 与 MACD(12,26,9) 保留但默认不显示，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮缩放时间、价格轴上滚轮或 Ctrl/Shift+滚轮缩放价格（Y 轴）、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。ATR/RSI/EMA 均为手写 Wilder 标准口径。RSI 看方向与衰竭（50 中轴、70/30 极端、背离），ATR 看波动与止损宽度（止损参考 1~1.5 倍 ATR）。</div>
     </section>
     <!-- 设置 -->
     <section class="view" id="view-settings">
@@ -885,16 +896,19 @@ async function llmTest(){const o=collect();const r=await(await fetch('/api/llm/t
 /* ===== 自建实时图表（lightweight-charts 本地库 + 交易所 K 线直连） ===== */
 let CHART={coin:'BTC',source:'币安',interval:'15m',inited:false,chart:null,
  series:{},candles:[],signal:null,lines:[],loading:false,pending:false,lastLoad:0,symbol:'',
- rsiChart:null,rsiSeries:{},_syncing:false,_follow:true};
+ rsiChart:null,rsiSeries:{},macdChart:null,macdSeries:{},_syncing:false,_follow:true};
 const INTERVALS=[['1m','1m'],['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1d','1d']];
 const INTERVAL_SECS={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
-/* 指标开关：ATR通道+EMA65+EMA144+成交量+RSI副图，默认全开，记 localStorage */
-const STUDY_KEYS=['atr','ema65','ema144','vol','rsi'];
+/* 指标开关：ATR通道+EMA65+EMA144+成交量+RSI副图默认开；
+   布林带/MACD 保留但默认不显示，勾选才开。记 localStorage */
+const STUDY_KEYS=['atr','ema65','ema144','vol','rsi','bb','macd'];
+const STUDY_DEFAULT_OFF={bb:true,macd:true};
+function studyOn(st,key){return STUDY_DEFAULT_OFF[key]?st[key]===true:st[key]!==false;}
 function studyState(){try{return JSON.parse(localStorage.getItem('chart-studies')||'{}');}catch(e){return{};}}
 function renderStudies(){const st=studyState();
- STUDY_KEYS.forEach(key=>{const el=$('study-'+key);if(el)el.checked=st[key]!==false;});}
+ STUDY_KEYS.forEach(key=>{const el=$('study-'+key);if(el)el.checked=studyOn(st,key);});}
 function toggleStudy(){const st={};
- STUDY_KEYS.forEach(key=>{const el=$('study-'+key);st[key]=el?el.checked:true;});
+ STUDY_KEYS.forEach(key=>{const el=$('study-'+key);st[key]=el?el.checked:!STUDY_DEFAULT_OFF[key];});
  try{localStorage.setItem('chart-studies',JSON.stringify(st));}catch(e){}
  applyStudyVisibility();}
 /* 主图/RSI 副图高度比例: 分隔条拖拽调整, 副图占总高 15%~60%,
@@ -911,7 +925,10 @@ function resizeChartBoxes(){
   if(r.width>0&&r.height>0)try{CHART.chart.resize(r.width,r.height);}catch(e){}}
  const mbox=$('rsi-box');
  if(CHART.rsiChart&&mbox){const r=mbox.getBoundingClientRect();
-  if(r.width>0&&r.height>0)try{CHART.rsiChart.resize(r.width,r.height);}catch(e){}}}
+  if(r.width>0&&r.height>0)try{CHART.rsiChart.resize(r.width,r.height);}catch(e){}}
+ const dbox=$('macd-box');
+ if(CHART.macdChart&&dbox){const r=dbox.getBoundingClientRect();
+  if(r.width>0&&r.height>0)try{CHART.macdChart.resize(r.width,r.height);}catch(e){}}}
 function applyChartSplit(ratio){
  const wrap=$('chart-wrap'),mw=$('rsi-wrap');if(!wrap||!mw)return;
  if(!wrap.classList.contains('rsi-on')){mw.style.height='';resizeChartBoxes();return;}
@@ -952,13 +969,18 @@ function initChartSplitter(){
  window.addEventListener('resize',()=>applyChartSplit());}
 function applyStudyVisibility(){const st=studyState();const S=CHART.series;
  const vis=(arr,on)=>(arr||[]).forEach(s=>{if(s)s.applyOptions({visible:on});});
- vis(S.atr,st.atr!==false);vis([S.ema65],st.ema65!==false);
- vis([S.ema144],st.ema144!==false);vis([S.vol],st.vol!==false);
- const rsiOn=st.rsi!==false;
- const wrap=$('chart-wrap');if(wrap)wrap.classList.toggle('rsi-on',rsiOn);
+ vis(S.atr,studyOn(st,'atr'));vis(S.bb,studyOn(st,'bb'));
+ vis([S.ema65],studyOn(st,'ema65'));
+ vis([S.ema144],studyOn(st,'ema144'));vis([S.vol],studyOn(st,'vol'));
+ const rsiOn=studyOn(st,'rsi'),macdOn=studyOn(st,'macd');
+ const wrap=$('chart-wrap');
+ if(wrap){wrap.classList.toggle('rsi-on',rsiOn);
+  wrap.classList.toggle('macd-on',macdOn);}
  initChartSplitter();applyChartSplit();
  if(rsiOn&&CHART.chart&&ensureRsiChart()){
   applyChartSplit();setRsiData();syncRsiRange();}
+ if(macdOn&&CHART.chart&&ensureMacdChart()){
+  resizeChartBoxes();setMacdData();syncMacdRange();}
  renderLegend();}
 /* INDICATORS-BEGIN 纯函数（自测用 node 抽取验算） */
 function emaValues(closes,n){const k=2/(n+1);const out=[];let e=null;
@@ -991,6 +1013,22 @@ function rsiValues(closes,n){n=n||14;const out=new Array(closes.length).fill(nul
   loss=(loss*(n-1)+(d<0?-d:0))/n;
   out[i]=loss==0?100:100-100/(1+gain/loss);}
  return out;}
+/* 布林带(20,2) 与 MACD(12,26,9)：保留可选，默认不显示 */
+function bollingerValues(closes,n,mult){n=n||20;mult=mult||2;
+ const up=[],mid=[],lo=[];
+ for(let i=0;i<closes.length;i++){
+  if(i<n-1){up.push(null);mid.push(null);lo.push(null);continue;}
+  const w=closes.slice(i-n+1,i+1);
+  const m=w.reduce((a,b)=>a+b,0)/n;
+  const sd=Math.sqrt(w.reduce((a,b)=>a+(b-m)*(b-m),0)/n);
+  mid.push(m);up.push(m+mult*sd);lo.push(m-mult*sd);}
+ return{up,mid,lo};}
+function macdValues(closes){
+ const ef=emaValues(closes,12),es=emaValues(closes,26);
+ const dif=closes.map((c,i)=>ef[i]-es[i]);
+ const dea=emaValues(dif,9);
+ const hist=dif.map((d,i)=>d-dea[i]);
+ return{dif,dea,hist};}
 /* INDICATORS-END */
 function fmtPrice(v){if(v==null||!isFinite(v))return'—';
  const a=Math.abs(v);
@@ -1122,9 +1160,13 @@ function ensureChart(){
   chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.45)',
    lineStyle:LightweightCharts.LineStyle.Dashed}),
   chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.75)'})];
+ const bb=[chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(45,212,191,.7)'}),
+  chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(45,212,191,.4)',
+   lineStyle:LightweightCharts.LineStyle.Dashed}),
+  chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(45,212,191,.7)'})];
  const ema65=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#f0b90b',lineWidth:2});
  const ema144=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#b07fe8',lineWidth:2});
- CHART.chart=chart;CHART.series={cs,vol,atr,ema65,ema144};
+ CHART.chart=chart;CHART.series={cs,vol,atr,bb,ema65,ema144};
  new ResizeObserver(()=>{const r=box.getBoundingClientRect();
   if(r.width>0&&r.height>0)chart.resize(r.width,r.height);}).observe(box);
  /* 主图 -> 副图: 时间轴范围 + 十字线同步 */
@@ -1133,9 +1175,10 @@ function ensureChart(){
   /* 用户手动平移: 视图右端贴近最新根才跟随, 拖到历史区不被 tick 拽回 */
   if(!CHART._syncing&&CHART.candles.length)
    CHART._follow=range.to>=CHART.candles.length-2;
-  if(CHART._syncing||!CHART.rsiChart)return;
+  if(CHART._syncing)return;
   CHART._syncing=true;
-  try{CHART.rsiChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
+  if(CHART.rsiChart)try{CHART.rsiChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
+  if(CHART.macdChart)try{CHART.macdChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   CHART._syncing=false;});
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,true));
  applyStudyVisibility();
@@ -1218,6 +1261,69 @@ function renderRsiLegend(){
  el.innerHTML='<b>RSI(14)</b>　'+
   '<span class="dot" style="background:#4da3ff"></span>'+
   (v==null?'—':v.toFixed(1))+(state?' · '+state:'');}
+/* MACD 副图（保留可选，默认不显示）：RSI 副图下方独立一栏，
+   与主图同步时间轴；十字线只同步主图<->RSI */
+function ensureMacdChart(){
+ if(CHART.macdChart)return true;
+ if(typeof LightweightCharts=='undefined')return false;
+ const box=$('macd-box');if(!box)return false;
+ const chart=LightweightCharts.createChart(box,{
+  layout:{background:{color:'#0c1219'},textColor:'#93a4b8',fontSize:11},
+  grid:{vertLines:{color:'rgba(42,58,79,.35)'},horzLines:{color:'rgba(42,58,79,.35)'}},
+  rightPriceScale:{borderColor:'#223041'},
+  timeScale:{borderColor:'#223041',timeVisible:true,secondsVisible:false},
+  handleScroll:{mouseWheel:true,pressedMouseMove:false,horzTouchDrag:true,vertTouchDrag:true},
+  handleScale:{axisPressedMouseMove:{time:true,price:true},mouseWheel:true,pinch:true},
+  kineticScroll:{touch:true,mouse:true},
+  crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+ const hist=chart.addSeries(LightweightCharts.HistogramSeries,{priceLineVisible:false,
+  lastValueVisible:false});
+ const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
+  crosshairMarkerVisible:false};
+ const dif=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#4da3ff'});
+ const dea=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#f0b90b'});
+ dif.createPriceLine({price:0,color:'rgba(147,164,184,.5)',lineWidth:1,
+  lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:false,title:''});
+ CHART.macdChart=chart;CHART.macdSeries={hist,dif,dea};
+ new ResizeObserver(()=>{const r=box.getBoundingClientRect();
+  if(r.width>0&&r.height>0)chart.resize(r.width,r.height);}).observe(box);
+ chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
+  if(CHART._syncing||!range||!CHART.chart)return;
+  CHART._syncing=true;
+  try{CHART.chart.timeScale().setVisibleLogicalRange(range);}catch(e){}
+  CHART._syncing=false;});
+ box.addEventListener('dblclick',()=>chartBackToLatest());
+ initFreeDrag(box,()=>CHART.macdChart,()=>CHART.macdSeries.dif);
+ initYZoom(box,()=>CHART.macdSeries.dif);
+ return true;}
+function syncMacdRange(){
+ if(!CHART.chart||!CHART.macdChart)return;
+ const range=CHART.chart.timeScale().getVisibleLogicalRange();
+ if(!range)return;
+ CHART._syncing=true;
+ try{CHART.macdChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
+ CHART._syncing=false;}
+function setMacdData(){
+ const S=CHART.macdSeries,cd=CHART.candles,ind=CHART._ind;
+ if(!CHART.macdChart||!S.dif||!cd.length||!ind||!ind.macd)return;
+ const pts=(arr,extra)=>cd.map((c,i)=>arr[i]==null?{time:c.time}:
+  Object.assign({time:c.time,value:arr[i]},extra?extra(arr[i]):null));
+ S.hist.setData(pts(ind.macd.hist,
+  v=>({color:v>=0?'rgba(46,189,133,.65)':'rgba(246,70,93,.65)'})));
+ S.dif.setData(pts(ind.macd.dif));
+ S.dea.setData(pts(ind.macd.dea));
+ renderMacdLegend();}
+function renderMacdLegend(){
+ const el=$('macd-legend');if(!el)return;
+ const cd=CHART.candles,ind=CHART._ind;
+ if(!cd.length||!ind||!ind.macd){el.innerHTML='';return;}
+ const i=cd.length-1,m=ind.macd;
+ const f=v=>v==null||!isFinite(v)?'—':fmtPrice(v);
+ el.innerHTML='<b>MACD(12,26,9)</b>　'+
+  '<span class="dot" style="background:#4da3ff"></span>DIF '+f(m.dif[i])+'　'+
+  '<span class="dot" style="background:#f0b90b"></span>DEA '+f(m.dea[i])+'　'+
+  'HIST <span style="color:'+((m.hist[i]||0)>=0?'#2ebd85':'#f6465d')+'">'+
+  f(m.hist[i])+'</span>';}
 function chartHint(html,showRetry,toast){
  const hint=$('chart-hint');
  if(!html&&hint.classList.contains('toast')&&Date.now()<(chartHint._until||0))return;
@@ -1239,11 +1345,14 @@ function setSeriesData(){
  const pts=arr=>cd.map((c,i)=>arr[i]==null?null:{time:c.time,value:arr[i]})
   .filter(Boolean);
  S.atr[0].setData(pts(A.up));S.atr[1].setData(pts(A.mid));S.atr[2].setData(pts(A.lo));
+ const B=bollingerValues(closes,20,2);
+ S.bb[0].setData(pts(B.up));S.bb[1].setData(pts(B.mid));S.bb[2].setData(pts(B.lo));
  S.ema65.setData(pts(emaValues(closes,65)));
  S.ema144.setData(pts(emaValues(closes,144)));
- CHART._ind={A,e65:emaValues(closes,65),e144:emaValues(closes,144),
-  rsi:rsiValues(closes,14)};
- if(studyState().rsi!==false&&ensureRsiChart())setRsiData();
+ CHART._ind={A,B,e65:emaValues(closes,65),e144:emaValues(closes,144),
+  rsi:rsiValues(closes,14),macd:macdValues(closes)};
+ if(studyOn(studyState(),'rsi')&&ensureRsiChart())setRsiData();
+ if(studyOn(studyState(),'macd')&&ensureMacdChart())setMacdData();
  renderLegend();}
 /* tick 增量更新 (v4.14): 以前每 tick 全量 setData 八条序列并重置
    visible range, 与拖拽打架且卡顿; 改 series.update() 只更新当前根,
@@ -1256,7 +1365,8 @@ function updateLastPoint(){
  const A=atrChannel(cd);
  const e65=emaValues(closes,65),e144=emaValues(closes,144);
  const rsi=rsiValues(closes,14);
- CHART._ind={A,e65,e144,rsi};
+ const B=bollingerValues(closes,20,2),macd=macdValues(closes);
+ CHART._ind={A,B,e65,e144,rsi,macd};
  const pt=(sr,v)=>{if(!sr)return;
   try{sr.update(v==null?{time:last.time}:{time:last.time,value:v});}catch(e){}};
  try{S.cs.update(last);}catch(e){}
@@ -1264,11 +1374,18 @@ function updateLastPoint(){
  if(S.vol)try{S.vol.update({time:last.time,value:last.volume||0,
   color:last.close>=last.open?'rgba(46,189,133,.45)':'rgba(246,70,93,.45)'});}catch(e){}
  pt(S.atr[0],A.up[i]);pt(S.atr[1],A.mid[i]);pt(S.atr[2],A.lo[i]);
+ pt(S.bb[0],B.up[i]);pt(S.bb[1],B.mid[i]);pt(S.bb[2],B.lo[i]);
  pt(S.ema65,e65[i]);pt(S.ema144,e144[i]);
  const M=CHART.rsiSeries;
  if(CHART.rsiChart&&M.rsi){
   pt(M.rsi,rsi[i]);
   renderRsiLegend();}
+ const D=CHART.macdSeries;
+ if(CHART.macdChart&&D.dif){
+  if(D.hist)try{D.hist.update({time:last.time,value:macd.hist[i],
+   color:macd.hist[i]>=0?'rgba(46,189,133,.65)':'rgba(246,70,93,.65)'});}catch(e){}
+  pt(D.dif,macd.dif[i]);pt(D.dea,macd.dea[i]);
+  renderMacdLegend();}
  renderLegend();}
 function renderLegend(){
  const el=$('chart-legend');if(!el)return;
@@ -1277,11 +1394,13 @@ function renderLegend(){
  const last=cd[cd.length-1],i=cd.length-1;
  let html=`<b>${esc(CHART.coin)}/USDT 永续 · ${CHART.interval} · ${esc(CHART.source)}</b>`+
   `　开 ${fmtPrice(last.open)} 高 ${fmtPrice(last.high)} 低 ${fmtPrice(last.low)} 收 ${fmtPrice(last.close)}<br>`;
- if(st.atr!==false&&ind.A.atr[i]!=null)
+ if(studyOn(st,'atr')&&ind.A.atr[i]!=null)
   html+=`<span class="dot" style="background:#78a0ff"></span>ATR通道 上 ${fmtPrice(ind.A.up[i])} 中 ${fmtPrice(ind.A.mid[i])} 下 ${fmtPrice(ind.A.lo[i])} · ATR ${fmtPrice(ind.A.atr[i])}　`;
- if(st.ema65!==false)
+ if(studyOn(st,'bb')&&ind.B&&ind.B.mid[i]!=null)
+  html+=`<span class="dot" style="background:#2dd4bf"></span>布林带(20,2) 上 ${fmtPrice(ind.B.up[i])} 中 ${fmtPrice(ind.B.mid[i])} 下 ${fmtPrice(ind.B.lo[i])}　`;
+ if(studyOn(st,'ema65'))
   html+=`<span class="dot" style="background:#f0b90b"></span>EMA65 ${fmtPrice(ind.e65[i])}　`;
- if(st.ema144!==false)
+ if(studyOn(st,'ema144'))
   html+=`<span class="dot" style="background:#b07fe8"></span>EMA144 ${fmtPrice(ind.e144[i])}`;
  el.innerHTML=html;
  const lp=$('chart-last');
@@ -1304,13 +1423,13 @@ function drawSignalLines(){
 function chartBackToLatest(){
  if(!CHART.chart||!CHART.candles.length)return;
  CHART._follow=true;
- [CHART.series.cs,CHART.rsiSeries.rsi].forEach(sr=>{try{
+ [CHART.series.cs,CHART.rsiSeries.rsi,CHART.macdSeries.dif].forEach(sr=>{try{
   const ps=sr.priceScale();
   if(ps.setAutoScale)ps.setAutoScale(true);
   ps.applyOptions({autoScale:true});}catch(e){}});
  CHART.chart.timeScale().setVisibleLogicalRange(
   {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
- syncRsiRange();}
+ syncRsiRange();syncMacdRange();}
 async function loadChart(silent){
  if(!ensureChart())return;
  if(CHART.loading){CHART.pending=true;return;}  // 加载中切换币种/周期:排队,加载完立刻按新选择重拉
@@ -1338,7 +1457,7 @@ async function loadChart(silent){
   $('chart-symbol').textContent=CHART.symbol+' · '+CHART.source+'永续';
   setSeriesData();drawSignalLines();applyStudyVisibility();
   if(!silent){CHART._follow=true;
-   [CHART.series.cs,CHART.rsiSeries.rsi].forEach(sr=>{try{
+   [CHART.series.cs,CHART.rsiSeries.rsi,CHART.macdSeries.dif].forEach(sr=>{try{
     const ps=sr.priceScale();
     if(ps.setAutoScale)ps.setAutoScale(true);}catch(e){}});}
   if(keepRange)CHART.chart.timeScale().setVisibleLogicalRange(keepRange);

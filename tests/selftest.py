@@ -1425,7 +1425,10 @@ for _hook11 in ("study-rsi", "rsi-box", "rsi-legend", "rsi-wrap",
                 "syncRsiRange", "rsiValues", "atrChannel", "RSI(14)"):
     assert _hook11 in _html10, _hook11
 assert "'rsi'" in _html10.split("STUDY_KEYS=")[1].split(";")[0]
-assert "study-macd" not in _html10 and "study-bb" not in _html10
+assert "study-macd" in _html10 and "study-bb" in _html10
+assert "STUDY_DEFAULT_OFF={bb:true,macd:true}" in _html10
+assert 'id="study-bb" onchange' in _html10  # 布林默认不勾选
+assert 'id="study-macd" onchange' in _html10  # MACD 默认不勾选
 print("v4.32 ATR channel + RSI hooks ok")
 
 # v4.12: 主图/副图拖拽分隔条 hooks + 比例钳制
@@ -1462,11 +1465,11 @@ print("v4.14 free two-axis drag hooks ok")
 for _hook15 in ("initYZoom", "chart-ops-hint", "ctrlKey", "shiftKey",
                 "capture:true", "coordinateToPrice", "缩放价格"):
     assert _hook15 in _html10, _hook15
-assert _html10.count("initYZoom(box,()") == 2
+assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.32", state.VERSION
+assert state.VERSION == "4.33", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
