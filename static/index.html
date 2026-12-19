@@ -681,7 +681,9 @@ function renderOverview(){
    return `<tr><td>SafeXTM 网页监控</td>
    <td><span class="tag ${fresh?'good':'bad'}">${esc(fresh?'已连接':(st.last_seen?'心跳过期':'未连接'))}</span>
    ${st.detail?' <span style="color:#8a94a6">'+esc(st.detail)+'</span>':''}</td>
-   <td style="color:#8a94a6;width:180px">${st.last_seen?'心跳 '+ago(st.last_seen)+' · 已收 '+(st.received||0)+' 条':'等浏览器脚本心跳'}</td></tr>`;})()
+   <td style="color:#8a94a6;width:180px">${st.last_seen?'心跳 '+ago(st.last_seen)+' · 已收 '+(st.received||0)+' 条':'等浏览器脚本心跳'}</td></tr>`
+   +((st.recent||[]).slice(-5).reverse().map(r=>`<tr><td style="color:#8a94a6">↳ 最近处理</td>
+   <td colspan="2" style="color:#8a94a6">${esc(r.result)} · ${esc(r.text)}</td></tr>`).join(''));})()
  +feedRows;
  const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};

@@ -169,7 +169,7 @@ def _raw_id(cid):
 
 
 def _prepare(raw, name, text, msg_id, msg_date, pinned=False,
-             source="tg", kind_override=None):
+             source="tg", kind_override=None, diag_out=None):
     """同步段：宽松预筛 + 去重占位 + 组装信号。返回 (sig, cfg) 或 None。
     识别模式：AI 语义识别开且接口已配 -> semantic 宽松预筛后送大模型；
     否则回退正则预筛（含平仓播报过滤），模式写入状态供界面明示。"""
@@ -182,18 +182,24 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False,
     if live_ev:
         sig_id = f"{source}:{raw}:{msg_id}"
         if not _claim(sig_id):
+            if diag_out is not None:
+                diag_out["result"] = "重复去重"
             return None
         ts = msg_date.timestamp() if msg_date else time.time()
         inserted, attached_id = db.insert_live_event(
             {"id": sig_id, "source_name": name, "raw_text": text,
              "event_time": ts, **live_ev})
         if not inserted:
+            if diag_out is not None:
+                diag_out["result"] = "实盘动态重复"
             return None
         if attached_id:
             state.diag_inc("live_attached")
             log.info("TG 实盘动态挂卡 [%s] %s %s -> %s", name,
                      live_ev["event"], live_ev["coin"], attached_id)
             return {"_live_update": attached_id, "id": sig_id}, cfg
+        if diag_out is not None:
+            diag_out["result"] = "实盘动态待认领"
         state.diag_inc("live_orphan")
         log.info("TG 实盘动态暂无原卡 [%s] %s %s（存孤儿待认领）",
                  name, live_ev["event"], live_ev["coin"])
@@ -209,9 +215,13 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False,
         if cfg.get("tg_debug_log"):
             log.info("TG 预筛拒绝 [%s] %s: %s", name, reason,
                      (text or "")[:160].replace("\n", " | "))
+        if diag_out is not None:
+            diag_out["result"] = f"预筛拒绝：{reason}"
         return None
     sig_id = f"{source}:{raw}:{msg_id}"
     if not _claim(sig_id):
+        if diag_out is not None:
+            diag_out["result"] = "重复去重"
         return None
     state.diag_inc("prefilter_pass")
     ts = msg_date.timestamp() if msg_date else time.time()
@@ -225,12 +235,14 @@ def _prepare(raw, name, text, msg_id, msg_date, pinned=False,
     return sig, cfg
 
 
-async def _finish(sig, cfg):
+async def _finish(sig, cfg, diag_out=None):
     """异步段：语义识别（限流/超时）-> 入库 -> 通知。返回是否新入库。
     模型抽取字段优先，正则解析补模型没抽到的字段。识别判无效/解析
     失败/超时一律不上板；超时与接口错误释放占位，手动刷新可重试。"""
     if sig.get("_live_update"):
         # 实盘动态已挂原卡：只刷新看板，不弹窗、不重新分析
+        if diag_out is not None:
+            diag_out["result"] = "实盘动态已挂卡"
         if _on_update:
             await _on_update(sig["_live_update"])
         return False
@@ -246,11 +258,15 @@ async def _finish(sig, cfg):
             _seen.pop(sig["id"], None)
             log.warning("TG AI 识别失败丢弃 [%s] %s: %s",
                         sig["source_name"], sig["id"], str(e)[:200])
+            if diag_out is not None:
+                diag_out["result"] = f"AI识别失败：{str(e)[:80]}"
             return False
         if not rec.get("valid"):
             log.info("TG AI 判无效 [%s] %s: %s", sig["source_name"],
                      rec.get("reason", ""),
                      (sig["raw_text"] or "")[:120].replace("\n", " | "))
+            if diag_out is not None:
+                diag_out["result"] = f"AI判无效：{rec.get('reason') or '非有效新开单'}"
             return False
         for field in ("coin", "direction", "entry", "sl", "tp"):
             if rec.get(field):
@@ -265,6 +281,8 @@ async def _finish(sig, cfg):
     sig.pop("_kind", None)
     merged = db.apply_supplement(sig)
     if merged:
+        if diag_out is not None:
+            diag_out["result"] = "补充合并原卡"
         log.info("TG 后续补充修正估算卡 [%s] -> %s", sig["source_name"], merged)
         if _on_update:
             await _on_update(merged)
@@ -274,11 +292,15 @@ async def _finish(sig, cfg):
         if claimed:
             state.diag_inc("live_attached", claimed)
             log.info("TG 开仓卡认领孤儿动态 %s 条 -> %s", claimed, sig["id"])
+        if diag_out is not None:
+            diag_out["result"] = "已入库上板"
         state.diag_inc("inserted")
         state.mark_signal(sig.get("source") if sig.get("source") in state.status else "tg")
         if _on_new:
             await _on_new(sig["id"])
         return True
+    if diag_out is not None:
+        diag_out["result"] = "重复入库去重"
     return False
 
 
@@ -573,10 +595,23 @@ async def ingest_web(name, text, key, ts=None):
     发单群按 channel 放宽预筛；key 为脚本给的消息指纹，重复发送去重。"""
     from datetime import datetime, timezone
     msg_date = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
+    diag = {}
     prepared = _prepare(name, name, text, key, msg_date,
-                        source="safextm", kind_override="channel")
-    if not prepared:
-        return None
-    sig = prepared[0]
-    inserted = await _finish(*prepared)
-    return sig["id"] if inserted else None
+                        source="safextm", kind_override="channel",
+                        diag_out=diag)
+    sid = None
+    if prepared:
+        sig = prepared[0]
+        inserted = await _finish(*prepared, diag_out=diag)
+        sid = sig["id"] if inserted else None
+    result = diag.get("result") or ("已入库上板" if sid else "未入库")
+    st = state.status["webmon"]
+    recent = st.setdefault("recent", [])
+    recent.append({"time": time.time(), "chat": name,
+                   "text": (text or "")[:80].replace("\n", " "),
+                   "result": result})
+    del recent[:-20]
+    st["last_result"] = result
+    log.info("SafeXTM 消息处理 [%s] %s: %s", name, result,
+             (text or "")[:100].replace("\n", " | "))
+    return sid

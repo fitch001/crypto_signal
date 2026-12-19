@@ -617,6 +617,7 @@ async def webmon_messages(request: Request):
     st["state"] = "已连接"
     st["last_seen"] = time.time()
     inserted = []
+    results = []
     for m in (body.get("messages") or [])[:50]:
         text = str(m.get("text") or "").strip()
         if not text:
@@ -627,10 +628,11 @@ async def webmon_messages(request: Request):
             (chat + full).encode()).hexdigest()[:24])
         st["received"] = st.get("received", 0) + 1
         sid = await tg.ingest_web(chat, full, key, m.get("ts"))
+        results.append(st.get("last_result") or "")
         if sid:
             inserted.append(sid)
             if tg._on_new is None:  # TG 监听未起时自己触发核价/分析
                 await on_new(sid)
     if inserted:
         state.broadcast("refresh", {})
-    return {"ok": True, "inserted": inserted}
+    return {"ok": True, "inserted": inserted, "results": results}

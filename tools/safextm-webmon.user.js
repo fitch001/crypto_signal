@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.2.0
+// @version      1.3.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -102,6 +102,13 @@
     return uniq;
   }
 
+  function summarize(results) {
+    if (!results) return '(服务端旧版无结果明细)';
+    const c = {};
+    results.forEach(x => { c[x] = (c[x] || 0) + 1; });
+    return Object.entries(c).map(([k, v]) => k + '×' + v).join('；');
+  }
+
   async function harvest(chat, sendLast) {
    try {
     const msgs = extractMessages(chat);
@@ -126,7 +133,8 @@
     maxId[chat] = Math.max(maxId[chat] || 0, ...fresh.map(midOf)); save();
     console.log('[webmon] 准备发送', chat, fresh.length, '条');
     const r = await post('/messages', { chat, messages: fresh });
-    console.log('[webmon] 新消息', chat, fresh.length, '送达状态', r.status, '入库', r.body && r.body.inserted);
+    console.log('[webmon] 新消息', chat, fresh.length, '送达状态', r.status, '入库', r.body && r.body.inserted,
+      '处理结果', summarize(r.body && r.body.results));
    } catch (e) { console.log('[webmon] harvest出错', chat, e); }
   }
 

@@ -1469,7 +1469,7 @@ assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.33", state.VERSION
+assert state.VERSION == "4.34", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1980,3 +1980,12 @@ assert db.apply_supplement(
      "entry": [], "sl": 12.0, "tp": [],
      "raw_text": "#RIVER 市價進空 止损12", "signal_time": 1700007200}) is None
 print("v4.31 estimated entry ok")
+
+
+# v4.34 webmon 处理结果记录（拒绝原因可见）
+_sid_w = asyncio.run(tg.ingest_web(
+    "汇盈社区钻石VIP分析群（二群）", "今天行情不错大家注意风险", "wmtest1"))
+assert _sid_w is None
+assert state.status["webmon"]["recent"], state.status["webmon"]
+assert "预筛拒绝" in state.status["webmon"]["last_result"], state.status["webmon"]["last_result"]
+print("v4.34 webmon result diag ok")
