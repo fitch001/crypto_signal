@@ -1469,7 +1469,7 @@ assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.34", state.VERSION
+assert state.VERSION == "4.35", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1989,3 +1989,11 @@ assert _sid_w is None
 assert state.status["webmon"]["recent"], state.status["webmon"]
 assert "预筛拒绝" in state.status["webmon"]["last_result"], state.status["webmon"]["last_result"]
 print("v4.34 webmon result diag ok")
+
+
+# v4.35 SafeXTM 独立标签页
+_html35 = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "index.html"), encoding="utf-8").read()
+for _h35 in ('data-view="safextm"', 'cnt-safextm', "safextm:'SafeXTM 信号'"):
+    assert _h35 in _html35, _h35
+print("v4.35 safextm tab ok")

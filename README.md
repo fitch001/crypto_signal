@@ -424,3 +424,8 @@
   脚本 v1.3 控制台日志汇总处理结果。入库为空时能直接看到卡在哪。
 - 更新：托盘退出旧版 → git pull → 双击 start.bat，顶栏 v4.34；
   油猴脚本更新到 v1.3（重新导入 safextm-webmon.user.js）。
+
+## v4.35 SafeXTM 独立标签页
+- 侧边栏新增「SafeXTM 信号」标签页（带计数），TG 标签页只看 TG，
+  不再混排。
+- 更新：托盘退出旧版 → git pull → 双击 start.bat，顶栏 v4.35。

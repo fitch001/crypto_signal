@@ -292,6 +292,7 @@ textarea{min-height:150px;line-height:1.6}
     <a data-view="all" onclick="show('all')">≡<span class="lbl">全部信号</span><span class="cnt" id="cnt-all">0</span></a>
     <a data-view="tg" onclick="show('tg')">✈<span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
     <a data-view="kol" onclick="show('kol')">◎<span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
+    <a data-view="safextm" onclick="show('safextm')">🛡<span class="lbl">SafeXTM 信号</span><span class="cnt" id="cnt-safextm">0</span></a>
     <div class="grp">图表</div>
     <a data-view="chart" onclick="show('chart')">📈<span class="lbl">图表</span></a>
     <div class="grp">系统</div>
@@ -470,17 +471,17 @@ textarea{min-height:150px;line-height:1.6}
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
 const SELECTED=new Set(); /* 勾选的信号 id；切页/筛选/SSE 刷新都保留，只剔除已下板的 */
-const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',chart:'图表',settings:'设置'};
+const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',safextm:'SafeXTM 信号',chart:'图表',settings:'设置'};
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
  $('view-overview').classList.toggle('on',v=='overview');
- $('view-list').classList.toggle('on',['all','tg','kol'].includes(v));
+ $('view-list').classList.toggle('on',['all','tg','kol','safextm'].includes(v));
  $('view-settings').classList.toggle('on',v=='settings');
  $('view-chart').classList.toggle('on',v=='chart');
  if(v=='chart')initChart();
  if(v=='settings')loadSettings();
- if(['all','tg','kol'].includes(v))renderList();
+ if(['all','tg','kol','safextm'].includes(v))renderList();
  if(v=='overview')renderOverview();
  updateBatchBar();}
 function fmt(x){if(x==null)return'未提供';return Array.isArray(x)?(x.length?x.join(' / '):'未提供'):x;}
@@ -600,7 +601,7 @@ function safeCard(s){try{return card(s||{});}catch(e){return '<div class="card">
 /* ===== 勾选批量管理 ===== */
 function currentList(){ /* 当前页实际显示的信号（全选范围） */
  if(VIEW=='overview')return SIGNALS.slice(0,5);
- let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW||(VIEW=='tg'&&s.source=='safextm'));
+ let list=SIGNALS.filter(s=>VIEW=='all'||s.source==VIEW);
  const fd=$('f-dir').value,fv=$('f-verdict').value,fst=$('f-state').value;
  if(fd)list=list.filter(s=>s.direction==fd);
  if(fv)list=list.filter(s=>verdictOf(s)==fv);
@@ -624,7 +625,7 @@ function selectAll(){currentList().forEach(s=>SELECTED.add(s.id));
  if(VIEW=='overview')renderOverview();else renderList();updateBatchBar();}
 function clearSelection(){SELECTED.clear();
  if(VIEW=='chart')renderChartOptions();
- if(VIEW=='overview')renderOverview();else if(['all','tg','kol'].includes(VIEW))renderList();
+ if(VIEW=='overview')renderOverview();else if(['all','tg','kol','safextm'].includes(VIEW))renderList();
  updateBatchBar();}
 async function deleteSelected(){
  const ids=[...SELECTED];if(!ids.length)return;
@@ -716,7 +717,8 @@ async function refresh(){
  const alive=new Set(SIGNALS.map(s=>s.id));
  for(const id of[...SELECTED])if(!alive.has(id))SELECTED.delete(id);
  $('cnt-all').textContent=SIGNALS.length;
- $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg'||s.source=='safextm').length;
+ $('cnt-tg').textContent=SIGNALS.filter(s=>s.source=='tg').length;
+ $('cnt-safextm').textContent=SIGNALS.filter(s=>s.source=='safextm').length;
  $('cnt-kol').textContent=SIGNALS.filter(s=>s.source=='kol').length;
  for(const k of['tg','kol']){
   const st=STATUS[k]||{};const ok=st.state=='已连接';
@@ -744,7 +746,7 @@ async function refresh(){
  pv.textContent=STATUS.version?('v'+STATUS.version):'旧版·无版本号';
  if(VIEW=='chart')try{renderChartOptions();}catch(e){}
  if(VIEW=='overview')try{renderOverview();}catch(e){console.error(e);}
- if(['all','tg','kol'].includes(VIEW))try{renderList();}catch(e){console.error(e);}
+ if(['all','tg','kol','safextm'].includes(VIEW))try{renderList();}catch(e){console.error(e);}
  updateBatchBar();
  }catch(e){console.error('refresh failed',e);
   const pv=$('pill-version');if(pv&&pv.textContent.includes('…'))pv.textContent='连接后端失败·重试中';}}
