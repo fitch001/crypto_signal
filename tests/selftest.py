@@ -96,6 +96,13 @@ assert is_signal_candidate("hype想空 66.66试试 轻仓带止损 止损就给6
 assert parse("hype想空 66.66试试 轻仓带止损 止损就给67.3")["coin"] == "HYPE"
 assert is_signal_candidate("NEAR 2.3570-2.42附近空 止损；2.45附近 止盈；2.26-2.15附近", "channel")
 assert is_signal_candidate("GENIUS/USDT 進場;市价轻仓-0.2587附近多", "channel")
+# Seven 社区市价体验单：无数字、繁体進空/進多，两种识别模式都要过
+for _t, _d in [("#RIVER   市價進空  (體驗單）", "short"),
+               ("#BTC  市價進空  （夜間體驗單）", "short"),
+               ("#ETH 市價進多（體驗單）", "long")]:
+    assert candidate_reason(_t, "channel", semantic=True)[0], _t
+    assert candidate_reason(_t, "channel", semantic=False)[0], _t
+    assert parse(_t)["direction"] == _d, _t
 assert not is_signal_candidate("兄弟们今天大盘震荡 45000 46000 来回", "channel")
 ok_r, reason = candidate_reason("闲聊", "channel")
 assert not ok_r and reason
@@ -1512,7 +1519,7 @@ assert _html10.count("initYZoom(box,()") == 2
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.29", state.VERSION
+assert state.VERSION == "4.30", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",

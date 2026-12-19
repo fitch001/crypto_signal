@@ -12,10 +12,10 @@ rejected instead of silently dropping it.
 import re
 
 DIR_LONG = re.compile(
-    r"继续多|繼續多|做多|看多|多单|多單|多头|多頭|long|买入|買入|开多|開多|入多|接多|去多|想多"
+    r"继续多|繼續多|做多|看多|多单|多單|多头|多頭|long|买入|買入|开多|開多|入多|接多|去多|想多|进多|進多"
     r"|(?:附近|一带|一帶|回踩|反弹|反彈)多|多一下|多头限价|多頭限價", re.I)
 DIR_SHORT = re.compile(
-    r"继续空|繼續空|做空|看空|空单|空單|空头|空頭|short|卖出|賣出|开空|開空|入空|接空|去空|想空"
+    r"继续空|繼續空|做空|看空|空单|空單|空头|空頭|short|卖出|賣出|开空|開空|入空|接空|去空|想空|进空|進空"
     r"|(?:附近|一带|一帶|反弹|反彈|冲高|衝高)空|空一下|空头限价|空頭限價", re.I)
 KEYS = re.compile(
     r"入场|入場|进场|進場|开仓|開倉|止损|止損|停损|停損|止盈|獲利了結|获利了结"
@@ -237,6 +237,8 @@ def candidate_reason(text: str, kind: str = "channel", pinned: bool = False,
             return True, ""
         if has_coin and has_dir:      # 市价单可能不带数字
             return True, ""
+        if has_coin and re.search(r"市价|市價|体验单|體驗單", text):
+            return True, ""           # Seven 式市价体验单，方向交模型判
         return False, "无币种/方向/数字（明显无关）"
     if kind == "group":
         official = bool(OFFICIAL_RE.search(text))
@@ -246,6 +248,8 @@ def candidate_reason(text: str, kind: str = "channel", pinned: bool = False,
             return True, ""
         return False, "交流群闲聊过滤（无官方单标记/结构点位）"
     if nums == 0:
+        if has_coin and has_dir and re.search(r"市价|市價|体验单|體驗單", text):
+            return True, ""           # 市价单无入场价，照常上板
         return False, "无价格数字"
     if has_dir and has_key:
         return True, ""
