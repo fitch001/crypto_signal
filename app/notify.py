@@ -39,7 +39,7 @@ def _fmt_levels(sig):
 def build_text(sig, verdict=""):
     """(title, body) for a signal toast. Pure function, unit-testable."""
     direction = {"long": "做多", "short": "做空"}.get(sig.get("direction"), "")
-    src = "TG" if sig.get("source") == "tg" else "观潮"
+    src = {"tg": "TG", "safextm": "SafeXTM"}.get(sig.get("source"), "观潮")
     coin = sig.get("coin") or "币种见原文"
     title = f"新信号 {src} · {coin} {direction}".strip()
     if verdict:
