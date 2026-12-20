@@ -874,6 +874,8 @@ form.settings label{color:#94a3b8}
 <div id="toast"></div>
 
 <script src="/static/lightweight-charts.js"></script>
+<button id="back-top" title="返回顶部" onclick="window.scrollTo({top:0,behavior:'smooth'});document.querySelector('main')?.scrollTo({top:0,behavior:'smooth'})">
+<svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
 <script src="/static/technicalindicators.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -2121,14 +2123,10 @@ function dbPreset(kind){if(kind=='all'){DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-mo
  DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value=
   ['risk','bull','bear'].includes(k)?strong:fast;});
  toast('已按智能分档填好，记得保存设置');}
-</script><button id="back-top" title="返回顶部" onclick="window.scrollTo({top:0,behavior:'smooth'});document.querySelector('main')?.scrollTo({top:0,behavior:'smooth'})">
-<svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
-<script>
 (function(){var b=document.getElementById('back-top');
 function chk(){var y=window.scrollY||document.documentElement.scrollTop;
  var m=document.querySelector('main');if(m)y=Math.max(y,m.scrollTop);
  b.classList.toggle('show',y>400);}
 window.addEventListener('scroll',chk,{passive:true});
 document.addEventListener('scroll',chk,{passive:true,capture:true});chk();})();
-</script>
-</body></html>
+</script></body></html>
