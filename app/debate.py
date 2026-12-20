@@ -96,14 +96,20 @@ def role_cfg(cfg, role):
     return out
 
 
-async def _call(cfg, role, system, user, timeout=240):
+async def _call(cfg, role, system, user, on_delta=None):
+    """流式调用：on_delta(全文) 实时回调，前端轮询即可看到逐字输出。"""
     rcfg = role_cfg(cfg, role)
     if not llm.configured(rcfg):
         raise RuntimeError(f"{ROLE_LABEL[role]} 未配置模型"
                            "（设置页配主模型或角色模型）")
-    return await llm.complete(rcfg, [
-        {"role": "system", "content": P.BASE + "\n\n" + system},
-        {"role": "user", "content": user}], timeout=timeout)
+    parts = []
+    async for delta in llm.chat_stream(rcfg, [
+            {"role": "system", "content": P.BASE + "\n\n" + system},
+            {"role": "user", "content": user}]):
+        parts.append(delta)
+        if on_delta:
+            on_delta("".join(parts))
+    return "".join(parts)
 
 
 def _fmt(x, digits=6):
@@ -555,12 +561,19 @@ def _card(job, role, title, text, model=""):
 
 async def _role(job, cfg, role, title, system, user):
     model = role_cfg(cfg, role).get("llm_model", "")
+    card = _card(job, role, title, "", model)
+    card["streaming"] = True
+
+    def on_delta(full):
+        card["text"] = _strip_state(full)
+
     try:
-        text = await _call(cfg, role, system, user)
+        text = await _call(cfg, role, system, user, on_delta=on_delta)
     except Exception as e:
         text = f"[本角色调用失败：{e}]"
         log.info("辩论角色 %s 失败：%s", role, e)
-    _card(job, role, title, _strip_state(text), model)
+    card["text"] = _strip_state(text)
+    card["streaming"] = False
     return text
 
 
