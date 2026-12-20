@@ -115,6 +115,11 @@ a{color:#6cb2ff}
 .db-card details{margin-top:8px;color:#8a94a6;font-size:12px}
 .db-card details pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px}
 .db-hist{cursor:pointer}
+.db-card h3{cursor:pointer;user-select:none}
+.db-card .fold{color:#8a94a6;font-size:12px;transition:transform .15s}
+.db-card.folded .fold{transform:rotate(-90deg)}
+.db-card.folded .db-body,.db-card.folded .db-grid,.db-card.folded .db-action,
+.db-card.folded details,.db-card.folded p{display:none}
 .view{display:none}.view.on{display:block;animation:fadein .22s ease}
 @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 /* ===== overview ===== */
@@ -430,9 +435,14 @@ textarea{min-height:150px;line-height:1.6}
         </div>
         <div class="db-steps" id="db-steps"></div><div class="hint" id="db-stage"></div>
       </div>
+      <div class="row" id="db-foldbar" style="margin:12px 0 0;gap:8px;display:none">
+        <button class="btn ghost small" onclick="dbFoldAll(true)">全部收起</button>
+        <button class="btn ghost small" onclick="dbFoldAll(false)">全部展开</button>
+        <span class="hint" style="margin:0">点卡片标题可单独收起/展开</span>
+      </div>
       <div id="db-cards"></div>
       <div class="panel" style="margin-top:14px">
-        <div class="sec" style="margin-top:0">最近分析（点开回看）</div>
+        <div class="sec" style="margin-top:0;cursor:pointer" onclick="dbFoldHist(this)">最近分析（点开回看）<span class="fold" style="float:right">▾</span></div>
         <div id="db-history"></div>
       </div>
     </section>
@@ -1625,12 +1635,12 @@ es.addEventListener('prices',onPrices);
 
 /* ===== AI 分析（辩论） ===== */
 const DB_ROLES=[['tech','📐 技术分析师'],['fund','💰 资金与微观结构'],['news','📰 消息面'],['bull','🐂 多头研究员'],['bear','🐻 空头研究员'],['risk','🛡 风险经理']];
-let DB_JOB=null,DB_TIMER=null;
+let DB_JOB=null,DB_TIMER=null;const DB_FOLDED=new Set();
 function dbEstimate(){const n=+$('db-rounds').value;
  $('db-est').textContent='预计 '+(6+2*n)+' 次模型调用'+(n==0?'（无辩论）':'')+'，无争议会自动早停';}
 async function dbStart(){const q=$('db-question').value.trim();
  if(!q){toast('先输入问题');return;}
- $('db-start').disabled=true;$('db-cards').innerHTML='';
+ $('db-start').disabled=true;$('db-cards').innerHTML='';DB_FOLDED.clear();
  $('db-stage').textContent='启动中…';
  const r=await(await fetch('/api/debate',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({question:q,coin:$('db-coin').value.trim(),rounds:+$('db-rounds').value})})).json();
@@ -1673,7 +1683,8 @@ function dbVerdictHtml(v){if(!v)return'';
   ['失效条件',v.invalidation]];
  rows=rows.filter(r=>r[1]!=null&&r[1]!==''&&r[1]!=='— / — / —');
  const warn=((v.data_quality||{}).warnings||[]).join('；');
- return '<div class="db-card db-verdict"><h3>🛡 裁决摘要</h3>'+
+ return '<div class="db-card db-verdict'+(DB_FOLDED.has('verdict')?' folded':'')+
+  '" data-fold="verdict"><h3 onclick="dbFold(\'verdict\')"><span class="fold">▾</span>🛡 裁决摘要</h3>'+
   '<div class="db-action">'+esc(act)+'</div><div class="db-grid" style="margin-top:10px">'+
   rows.map(r=>'<div><div class="k">'+esc(r[0])+'</div><div class="v">'+esc(r[1])+'</div></div>').join('')+
   '</div>'+(warn?'<p style="color:#f59e0b;margin-top:10px">⚠ '+esc(warn)+'</p>':'')+'</div>';}
@@ -1685,10 +1696,21 @@ function dbSteps(j){const steps=['数据快照','三位分析师','多空立论'
  $('db-steps').innerHTML=steps.map((x,i)=>
   '<span class="db-step '+(i<cur?'done':i==cur?'on':'')+'">'+
   (i<cur?'✓ ':'')+x+'</span>').join('');}
+function dbFold(key){DB_FOLDED.has(key)?DB_FOLDED.delete(key):DB_FOLDED.add(key);
+ document.querySelectorAll('[data-fold]').forEach(el=>{
+  if(el.dataset.fold==key)el.classList.toggle('folded',DB_FOLDED.has(key));});}
+function dbFoldAll(fold){document.querySelectorAll('#db-cards [data-fold]').forEach(el=>{
+  fold?DB_FOLDED.add(el.dataset.fold):DB_FOLDED.delete(el.dataset.fold);
+  el.classList.toggle('folded',fold);});}
+function dbFoldHist(el){const h=$('db-history');
+ const hide=h.style.display!='none';h.style.display=hide?'none':'';
+ el.querySelector('.fold').textContent=hide?'▸':'▾';}
 function dbRender(j){dbSteps(j);
+ $('db-foldbar').style.display=j.cards.length?'flex':'none';
  $('db-cards').innerHTML=dbVerdictHtml(j.verdict)+
- j.cards.map(c=>{const raw=dbJsonRaw(c.text);
-  return '<div class="db-card r-'+esc(c.role)+'"><h3>'+esc(c.title)+
+ j.cards.map((c,i)=>{const raw=dbJsonRaw(c.text);const key='c'+i;
+  return '<div class="db-card r-'+esc(c.role)+(DB_FOLDED.has(key)?' folded':'')+
+  '" data-fold="'+key+'"><h3 onclick="dbFold(\''+key+'\')"><span class="fold">▾</span>'+esc(c.title)+
   ' <span class="meta">'+esc(c.model||'')+' · '+esc(c.at||'')+'</span></h3>'+
   '<div class="db-body">'+dbMd(c.text)+(c.streaming?'<span class="db-cursor"></span>':'')+'</div>'+
   (raw?'<details><summary>机器可读裁决 JSON（程序校验用，一般不用看）</summary><pre>'+esc(raw)+'</pre></details>':'')+
