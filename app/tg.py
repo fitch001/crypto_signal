@@ -641,6 +641,14 @@ async def ingest_web(name, text, key, ts=None):
         inserted = await _finish(*prepared, diag_out=diag)
         sid = sig["id"] if inserted else None
     result = diag.get("result") or ("已入库上板" if sid else "未入库")
+    if "去重" in result:
+        # 诊断：把送来的消息时间与库中卡时间都打出来，定位救援为何没触发
+        from datetime import datetime as _dt
+        exist = db.get(f"safextm:{name}:{key}")
+        fmt = lambda t: _dt.fromtimestamp(t).strftime("%m-%d %H:%M") if t else "无"
+        result += (f"（送来时间 {fmt(ts)}，库中卡 "
+                   f"{fmt(exist['signal_time']) if exist else '不存在'}"
+                   f"{'，已移除' if exist and exist.get('dismissed') else ''}）")
     st = state.status["webmon"]
     recent = st.setdefault("recent", [])
     recent.append({"time": time.time(), "chat": name,
