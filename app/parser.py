@@ -20,7 +20,7 @@ DIR_SHORT = re.compile(
 KEYS = re.compile(
     r"入场|入場|进场|進場|开仓|開倉|止损|止損|停损|停損|止盈|獲利了結|获利了结"
     r"|目标|目標|挂单|掛單|限价|限價|体验单|體驗單|市价|市價|接单|接單")
-NUM = re.compile(r"\d+(?:\.\d+)?")
+NUM = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 COIN = re.compile(r"(?<![A-Za-z0-9])(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LINK|TON|SUI|PEPE|WIF|NEAR|ARB|OP|INJ|TIA|SEI|ORDI|JUP|ENA|ONDO|TAO|FET|RENDER|APT|FIL|ATOM|LTC|BCH|ETC|UNI|AAVE|MKR|SNX|CRV|LDO|GMX|DYDX|IMX|STX|KAS|HBAR|VET|ALGO|FTM|SAND|MANA|AXS|GALA|CHZ|FLOW|EGLD|THETA|XTZ|EOS|NEO|IOTA|ZEC|DASH|XMR|TRX|SHIB|FLOKI|BONK|JASMY|PYTH|WLD|STRK|ZK|BLUR|ENS|COMP|YFI|SUSHI|1INCH|ZIL|BAT|ENJ|HOT|ONE|CELO|KAVA|ROSE|MINA|ANKR|CTSI|SKL|STORJ|GLM|BAND|OCEAN|RSR|NMR|RLC|TRB|AKRO|CTK|DODO|FORTH|GHST|HARD|IRIS|KEEP|KMD|LOOM|MDT|NKN|OGN|OMG|PAXG|PERP|PHA|POLY|POND|POWR|QNT|RAD|REEF|REN|REQ|RIF|RPL|RVN|SC|STMX|STPT|STRAX|SUPER|SYS|TFUEL|TOMO|TROY|TRU|UMA|UTK|VTHO|WAN|WAXP|WIN|WRX|XEM|XVG|YFII|ZEN|ZRX|1000PEPE|1000SHIB|1000FLOKI|1000BONK|1000LUNC|XAU|XAG|WTI|NVDA|TSLA|AAPL|MSFT|AMZN|GOOGL|META|MU|AMD|COIN|MSTR|HYPE|CRCL)(?![A-Za-z0-9])", re.I)
 # Generic pair mentions for coins outside the known list: #GENIUS, GENIUS/USDT,
 # GENIUSUSDT, #SKHYNIX. Excludes common non-coin tickers via stopword check.
@@ -277,8 +277,12 @@ def is_signal_candidate(text: str, kind: str = "channel",
 def _nums(s):
     if not s:
         return []
+    # 千分位逗号（1,562.36）保留在 token 内稍后去掉；列表分隔逗号
+    # （1519,1525 / 99000,101500）切开：逗号后不是恰好3位数字组
+    # 或逗号前已有4位以上数字时是分隔符
     out = []
-    for x in re.split(r"[-/、,，\s—–]+", s):
+    for x in re.split(r"[-/、，\s—–]+|(?<=\d{4}),(?=\d)|,(?!\d{3}(?:\.\d+)?(?:[^\d]|$))", s):
+        x = x.replace(",", "")
         try:
             out.append(float(x))
         except ValueError:
@@ -312,7 +316,9 @@ def parse(text: str) -> dict:
         # Try labels in priority order: an explicit 進場價 beats a stray
         # 限價 mention earlier in the text (多頭限價單 槓桿：17倍 ...).
         for pat in pats:
-            m = re.search(pat + r"[^0-9]{0,6}([0-9]+(?:\.[0-9]+)?(?:(?:\s*[-/、,，—–]\s*|\s+)[0-9]+(?:\.[0-9]+)?)*)", text)
+            tok = r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)"
+            m = re.search(pat + r"[^0-9]{0,6}(" + tok +
+                          r"(?:(?:\s*[-/、，—–]\s*|,\s*|\s+)" + tok + r")*)", text)
             if m:
                 return m.group(1)
         return None
