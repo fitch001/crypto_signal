@@ -370,24 +370,230 @@ textarea{min-height:150px;line-height:1.6}
  #main{margin-left:62px}
  #content{padding:16px 14px 40px}
 }
+/* ===== Modern Gradient（StyleKit）全站改造层 v4.41 =====
+   克制适配：渐变只花在 CTA / 侧栏激活 / 核心 KPI / 进度条四处 */
+:root{--bg:#020617;--panel:rgba(255,255,255,.04);--panel2:rgba(2,6,23,.55);
+ --line:rgba(255,255,255,.1);--line2:rgba(255,255,255,.16);
+ --text:#f1f5f9;--muted:#94a3b8;--faint:#64748b;
+ --accent:#8b5cf6;--accent2:#d946ef;--cyan:#06b6d4;--pink:#ec4899;--amber:#f59e0b;
+ --green:#34d399;--red:#fb7185;
+ --grad:linear-gradient(90deg,#8b5cf6,#d946ef);
+ --shadow:0 12px 40px rgba(0,0,0,.45)}
+body{background:
+ radial-gradient(1200px 700px at 80% -10%,rgba(30,27,75,.55),transparent 60%),
+ #020617;color:var(--text)}
+#bg-orbs{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+#bg-orbs i{position:absolute;border-radius:50%;filter:blur(120px)}
+#bg-orbs .o1{width:560px;height:560px;left:-160px;top:-220px;background:rgba(124,58,237,.20)}
+#bg-orbs .o2{width:520px;height:520px;right:-180px;top:8%;background:rgba(217,70,239,.13)}
+#bg-orbs .o3{width:420px;height:420px;left:38%;bottom:-260px;background:rgba(6,182,212,.10)}
+::selection{background:rgba(139,92,246,.45)}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.24);background-clip:padding-box}
+a{color:#c4b5fd}
+/* 左侧栏：更安静退后 */
+#sidebar{background:rgba(2,6,23,.6);backdrop-filter:blur(24px);
+ -webkit-backdrop-filter:blur(24px);border-right:1px solid rgba(255,255,255,.1);
+ color:#94a3b8}
+#sidebar .logo{color:#f1f5f9;border-bottom:1px solid rgba(255,255,255,.06)}
+#sidebar .logo .dot{background:var(--grad);box-shadow:0 0 14px rgba(217,70,239,.55)}
+#sidebar nav{padding:16px 12px}
+#sidebar nav .grp{color:#64748b}
+#sidebar nav a{color:#94a3b8;border-radius:12px;padding:10px 12px;margin:3px 0;
+ position:relative;border:1px solid transparent}
+#sidebar nav a svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;
+ stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#sidebar nav a:hover{color:#f1f5f9;background:rgba(255,255,255,.05)}
+#sidebar nav a.on{color:#fff;border-color:rgba(255,255,255,.08);
+ background:linear-gradient(90deg,rgba(139,92,246,.20),rgba(217,70,239,.10));
+ box-shadow:none}
+#sidebar nav a.on::before{content:"";position:absolute;left:-12px;top:20%;bottom:20%;
+ width:2px;border-radius:2px;background:var(--grad)}
+#sidebar nav a.on svg{color:#e9d5ff}
+#sidebar nav a .cnt{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.08);
+ color:#cbd5e1;border-radius:999px}
+#sidebar nav a.on .cnt{background:rgba(139,92,246,.3);color:#fff}
+#sidebar .foot{color:#64748b;border-top:1px solid rgba(255,255,255,.06)}
+/* 顶栏 */
+#topbar{background:rgba(2,6,23,.55);backdrop-filter:blur(24px);
+ -webkit-backdrop-filter:blur(24px);border-bottom:1px solid rgba(255,255,255,.08);
+ padding:10px 28px}
+#topbar h1{color:#f1f5f9;font-size:18px}
+.pill{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);
+ color:#94a3b8;border-radius:999px}
+.pill.ok{color:#6ee7b7;border-color:rgba(52,211,153,.25);background:rgba(52,211,153,.08)}
+.pill.ok i{background:#34d399;box-shadow:0 0 8px rgba(52,211,153,.7)}
+.pill.bad{color:#fda4af;border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.08)}
+.pill.bad i{background:#fb7185;box-shadow:0 0 8px rgba(251,113,133,.7)}
+/* 按钮：主渐变只给 CTA */
+.btn{background:var(--grad);border:1px solid rgba(255,255,255,.14);border-radius:12px;
+ padding:8px 18px;min-height:36px;color:#fff;font-weight:600;
+ box-shadow:0 10px 24px rgba(139,92,246,.28)}
+.btn:hover{filter:brightness(1.1);transform:translateY(-1px)}
+.btn.ghost{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);
+ color:#e2e8f0;box-shadow:none;font-weight:500}
+.btn.ghost:hover{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.2);color:#fff}
+.btn.danger{background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.3);
+ color:#fda4af;box-shadow:none}
+.btn.danger:hover{background:rgba(251,113,133,.14);color:#fecdd3;border-color:rgba(251,113,133,.5)}
+.btn:disabled{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.08);
+ color:#64748b;box-shadow:none}
+.btn.small{border-radius:10px;min-height:32px;padding:5px 13px}
+#content{padding:26px 30px 48px}
+/* 玻璃卡片 */
+.panel,.card,.stat,#batch-bar,.db-card,#view-debate .panel{
+ background:rgba(255,255,255,.04);backdrop-filter:blur(24px);
+ -webkit-backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.1);
+ border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.card:hover,.stat:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16)}
+.panel{padding:22px 24px;margin-bottom:20px;border-radius:24px}
+.panel h3{color:#f1f5f9}
+.card{padding:18px 20px;margin-bottom:14px}
+.card.selected{border-color:rgba(167,139,250,.6);
+ background:linear-gradient(90deg,rgba(139,92,246,.12),rgba(217,70,239,.05));
+ box-shadow:0 0 0 1px rgba(167,139,250,.35) inset}
+.selbox{accent-color:#8b5cf6}
+.stat{padding:20px 22px}
+.stat::before{display:none}
+.stat .t{color:#94a3b8}
+.stat .v{color:#f1f5f9}
+.stats .stat:first-child .v{background:var(--grad);-webkit-background-clip:text;
+ background-clip:text;color:transparent}
+.stat .d{color:#64748b}
+#batch-bar{border-radius:16px;padding:12px 18px;margin-bottom:18px}
+#batch-bar .hint2{color:#64748b}
+/* 表格/表单容器更实 */
+table.kv td{border-bottom:1px solid rgba(255,255,255,.06);padding:10px 12px;color:#e2e8f0}
+table.kv td:first-child{color:#64748b}
+input,textarea,select{background:rgba(2,6,23,.55);border:1px solid rgba(255,255,255,.12);
+ border-radius:12px;padding:9px 13px;color:#f1f5f9;min-height:36px}
+input:hover,textarea:hover,select:hover{border-color:rgba(255,255,255,.22)}
+input:focus,textarea:focus,select:focus{outline:none;border-color:rgba(167,139,250,.65);
+ box-shadow:0 0 0 3px rgba(139,92,246,.2);background:rgba(2,6,23,.7)}
+input::placeholder,textarea::placeholder{color:#475569}
+form.settings label{color:#94a3b8}
+.sec{color:#f1f5f9;border-bottom:1px solid rgba(255,255,255,.08)}
+.hint{color:#64748b}
+#msg{color:#6ee7b7}
+/* 信号卡内部：去边框套娃 */
+.coin{color:#f1f5f9}
+.tag{border-radius:999px}
+.tag.long,.tag.good,.tag.lv-open{background:rgba(52,211,153,.13);color:#6ee7b7;border:1px solid rgba(52,211,153,.25)}
+.tag.short,.tag.bad,.tag.lv-closed{background:rgba(251,113,133,.12);color:#fda4af;border:1px solid rgba(251,113,133,.25)}
+.tag.mid,.tag.lv-add{background:rgba(245,158,11,.12);color:#fcd34d;border:1px solid rgba(245,158,11,.25)}
+.tag.src{background:rgba(255,255,255,.05);color:#94a3b8;border:1px solid rgba(255,255,255,.1)}
+.tag.st-wait,.tag.lv-reduce{background:rgba(6,182,212,.12);color:#67e8f9;border:1px solid rgba(6,182,212,.25)}
+.tag.st-in{background:rgba(52,211,153,.16);color:#6ee7b7;border:1px solid rgba(52,211,153,.35)}
+.tag.st-tp{background:rgba(245,158,11,.16);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}
+.tag.st-sl{background:rgba(251,113,133,.16);color:#fda4af;border:1px solid rgba(251,113,133,.35)}
+.tag.lv-close{background:rgba(255,255,255,.06);color:#cbd5e1;border:1px solid rgba(255,255,255,.12)}
+.ctx{background:transparent;border:none;border-left:2px solid rgba(255,255,255,.1);
+ border-radius:0;padding:4px 0 4px 14px;color:#94a3b8}
+.levels{color:#94a3b8}.levels b{color:#f1f5f9}
+.levels .price b{color:#f59e0b}
+.analysis{border-top:1px solid rgba(255,255,255,.06);color:#cbd5e1}
+.live-events{background:rgba(245,158,11,.05);border:none;border-left:2px solid rgba(245,158,11,.4);
+ border-radius:0 12px 12px 0}
+.live-events .lh{color:#f59e0b}
+.empty{border:1px dashed rgba(255,255,255,.14);border-radius:16px;color:#64748b;
+ background:rgba(255,255,255,.02)}
+.time{color:#64748b}
+.copybtn{color:#64748b}.copybtn:hover{color:#c4b5fd;background:rgba(139,92,246,.14)}
+/* 图表页 */
+#view-chart .toolbar{background:rgba(255,255,255,.04);backdrop-filter:blur(24px);
+ border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:14px 16px}
+#chart-wrap{background:rgba(2,6,23,.72);border:1px solid rgba(255,255,255,.1);
+ border-radius:24px}
+.chart-study{color:#94a3b8;border-radius:10px}
+.chart-study:hover{color:#f1f5f9;background:rgba(255,255,255,.05)}
+.chart-study:has(input:checked){color:#e9d5ff;background:rgba(139,92,246,.16);
+ border-color:rgba(167,139,250,.4)}
+.toolbar .chart-study input{accent-color:#8b5cf6}
+.interval-btn.on{background:var(--grad);border-color:rgba(255,255,255,.14);color:#fff;
+ box-shadow:0 8px 20px rgba(139,92,246,.3)}
+#chart-legend,#rsi-legend,#macd-legend{background:rgba(2,6,23,.72);
+ border:1px solid rgba(255,255,255,.08);border-radius:12px;color:#94a3b8}
+#chart-splitter{background:rgba(255,255,255,.03);border-color:rgba(255,255,255,.06)}
+#chart-splitter::after{background:#475569}
+#chart-splitter:hover,#chart-splitter.dragging{background:rgba(139,92,246,.14)}
+#chart-hint{background:rgba(2,6,23,.92)}
+/* 抽屉/弹窗 */
+#mask{background:rgba(2,6,23,.66)}
+#drawer{background:rgba(10,10,28,.82);backdrop-filter:blur(28px);
+ -webkit-backdrop-filter:blur(28px);border-left:1px solid rgba(255,255,255,.1)}
+#drawer .dhead{border-bottom:1px solid rgba(255,255,255,.08)}
+#drawer .dhead .ttl{color:#f1f5f9}
+#toast{background:rgba(15,15,35,.92);border:1px solid rgba(167,139,250,.4);
+ border-radius:12px;color:#e2e8f0;backdrop-filter:blur(16px)}
+/* AI 分析页适配 */
+#db-question{background:rgba(2,6,23,.55);border:1px solid rgba(255,255,255,.12);
+ border-radius:16px;color:#f1f5f9}
+#db-question:focus{border-color:rgba(167,139,250,.65);
+ box-shadow:0 0 0 3px rgba(139,92,246,.2)}
+#view-debate input,#view-debate select{background:rgba(2,6,23,.55);
+ border:1px solid rgba(255,255,255,.12);border-radius:12px;color:#f1f5f9}
+.db-card{padding:22px 26px;margin:16px 0}
+.db-card:hover{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.14)}
+.db-card h3{color:#f1f5f9}
+.db-ava{background:rgba(139,92,246,.16);color:#ddd6fe;border-radius:10px}
+.db-ava svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;
+ stroke-linecap:round;stroke-linejoin:round}
+.r-tech .db-ava{background:rgba(6,182,212,.14);color:#a5f3fc}
+.r-fund .db-ava{background:rgba(245,158,11,.14);color:#fde68a}
+.r-news .db-ava{background:rgba(167,139,250,.16);color:#ddd6fe}
+.r-bull .db-ava{background:rgba(52,211,153,.14);color:#a7f3d0}
+.r-bear .db-ava{background:rgba(251,113,133,.14);color:#fecdd3}
+.r-risk .db-ava{background:rgba(217,70,239,.16);color:#f5d0fe}
+.db-body{color:#cbd5e1}
+.db-body h4{color:#f1f5f9;border-left-color:#8b5cf6}
+.db-body b{color:#f1f5f9}
+.db-body code{background:rgba(139,92,246,.14);color:#ddd6fe}
+.db-cursor{background:#a78bfa}
+.db-verdict{background:linear-gradient(180deg,rgba(139,92,246,.10),rgba(217,70,239,.04));
+ border:1px solid rgba(167,139,250,.3);border-radius:24px}
+.db-hero{border-bottom:1px solid rgba(255,255,255,.08)}
+.db-action{color:#f8fafc}
+.db-pill{border-color:rgba(255,255,255,.12);color:#cbd5e1;background:rgba(255,255,255,.04)}
+.db-pill.bull{color:#6ee7b7;border-color:rgba(52,211,153,.3);background:rgba(52,211,153,.1)}
+.db-pill.bear{color:#fda4af;border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.1)}
+.db-conf .n{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.db-conf .t{color:#64748b}
+.db-confbar{background:rgba(255,255,255,.08)}
+.db-confbar i{background:var(--grad)}
+.db-tile{background:rgba(2,6,23,.45);border:1px solid rgba(255,255,255,.06);border-radius:12px}
+.db-tile .k{color:#64748b}.db-tile .v{color:#f1f5f9}
+.db-trig .box{background:rgba(2,6,23,.4);border:1px solid rgba(255,255,255,.06);border-radius:16px}
+.db-trig .box.long{border-top:2px solid rgba(52,211,153,.65)}
+.db-trig .box.short{border-top:2px solid rgba(251,113,133,.65)}
+.db-trig .bx{color:#cbd5e1}
+.db-note{background:rgba(2,6,23,.4);border:1px solid rgba(255,255,255,.06);
+ border-radius:16px;color:#cbd5e1}
+.db-note .k{color:#64748b}
+.db-step{color:#64748b}
+.db-step i{background:#334155}
+.db-step.on{color:#e9d5ff;background:rgba(139,92,246,.16)}
+.db-step.on i{background:#a78bfa;box-shadow:0 0 0 4px rgba(139,92,246,.22)}
+.db-step.done{color:#6ee7b7}.db-step.done i{background:#34d399}
+.db-card details pre{background:rgba(2,6,23,.6);border-radius:12px}
 </style></head><body>
+<div id="bg-orbs"><i class="o1"></i><i class="o2"></i><i class="o3"></i></div>
 <div id="app">
 <aside id="sidebar">
   <div class="logo"><span class="dot"></span><span>本地信号看板</span></div>
   <nav>
     <div class="grp">概览</div>
-    <a data-view="overview" class="on" onclick="show('overview')">▦<span class="lbl">总览</span></a>
+    <a data-view="overview" class="on" onclick="show('overview')"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span class="lbl">总览</span></a>
     <div class="grp">信号</div>
-    <a data-view="all" onclick="show('all')">≡<span class="lbl">全部信号</span><span class="cnt" id="cnt-all">0</span></a>
-    <a data-view="tg" onclick="show('tg')">✈<span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
-    <a data-view="kol" onclick="show('kol')">◎<span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
-    <a data-view="safextm" onclick="show('safextm')">🛡<span class="lbl">SafeXTM 信号</span><span class="cnt" id="cnt-safextm">0</span></a>
+    <a data-view="all" onclick="show('all')"><svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg><span class="lbl">全部信号</span><span class="cnt" id="cnt-all">0</span></a>
+    <a data-view="tg" onclick="show('tg')"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
+    <a data-view="kol" onclick="show('kol')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/></svg><span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
+    <a data-view="safextm" onclick="show('safextm')"><svg viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg><span class="lbl">SafeXTM 信号</span><span class="cnt" id="cnt-safextm">0</span></a>
     <div class="grp">AI</div>
-    <a data-view="debate" onclick="show('debate')">🤖<span class="lbl">AI 分析</span></a>
+    <a data-view="debate" onclick="show('debate')"><svg viewBox="0 0 24 24"><path d="M12 3v3"/><rect x="4" y="8" width="16" height="12" rx="2"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/><path d="M9 17h6"/></svg><span class="lbl">AI 分析</span></a>
     <div class="grp">图表</div>
-    <a data-view="chart" onclick="show('chart')">📈<span class="lbl">图表</span></a>
+    <a data-view="chart" onclick="show('chart')"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg><span class="lbl">图表</span></a>
     <div class="grp">系统</div>
-    <a data-view="settings" onclick="show('settings')">⚙<span class="lbl">设置</span></a>
+    <a data-view="settings" onclick="show('settings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1Z"/></svg><span class="lbl">设置</span></a>
   </nav>
   <div class="foot">数据存本机 · 不推送<br>12 小时自动过期<br>入场状态只标注，移除由你决定</div>
 </aside>
@@ -403,8 +609,8 @@ textarea{min-height:150px;line-height:1.6}
     <div class="sp"></div>
     <span id="refresh-note" style="color:#8a94a6;font-size:12.5px"></span>
     <button class="btn ghost" id="infeasible-btn" onclick="removeInfeasible()">移除不可行</button>
-    <button class="btn danger" id="clear-btn" onclick="clearAll()">🗑 一键清空</button>
-    <button class="btn" id="refresh-btn" onclick="manualRefresh()">⟳ 立刻刷新</button>
+    <button class="btn danger" id="clear-btn" onclick="clearAll()">一键清空</button>
+    <button class="btn" id="refresh-btn" onclick="manualRefresh()">立刻刷新</button>
   </div>
   <div id="content">
     <!-- 勾选批量操作（总览/全部/TG/观潮共用） -->
@@ -412,7 +618,7 @@ textarea{min-height:150px;line-height:1.6}
       <span class="sel-count" id="sel-count">已选 0 条</span>
       <button class="btn ghost small" id="sel-all-btn" onclick="selectAll()">全选（当前列表）</button>
       <button class="btn ghost small" id="sel-none-btn" onclick="clearSelection()" disabled>取消选择</button>
-      <button class="btn danger small" id="sel-del-btn" onclick="deleteSelected()" disabled>🗑 删除所选</button>
+      <button class="btn danger small" id="sel-del-btn" onclick="deleteSelected()" disabled>删除所选</button>
       <span class="hint2">勾选卡片左上角方框后批量删除；删掉的旧信号不会被补抓回来</span>
     </div>
     <!-- 总览 -->
@@ -479,7 +685,7 @@ textarea{min-height:150px;line-height:1.6}
     <!-- 设置 -->
     <section class="view" id="view-debate">
       <div class="panel">
-        <div class="sec" style="margin-top:0">🤖 AI 分析（多级分析师 + 多空辩论 + 风险经理）</div>
+        <div class="sec" style="margin-top:0">AI 分析（多级分析师 + 多空辩论 + 风险经理）</div>
         <textarea id="db-question" style="min-height:80px" placeholder="随便问，格式不限。例如：BTC 短线能不能多？我刚 96500 进的多单要不要跑？或者贴一段别人的分析让我核验。系统自动识别币种并附实时数据。"></textarea>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
           <input id="db-coin" placeholder="币种（可空，自动识别）" style="width:170px">
@@ -725,7 +931,7 @@ function card(s){
  <div class="ops">
  <button class="btn small" onclick="openChat('${s.id}')">💬 问 AI</button>
  <button class="btn ghost small" onclick="reanalyze('${s.id}')">重新分析</button>
- ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}','${s.id}')">📈 看图</button>`:''}
+ ${s.coin?`<button class="btn ghost small" onclick="openChart('${esc(s.coin)}','${esc(s.price_source||'币安')}','${s.id}')">看图</button>`:''}
  <button class="btn ghost small" onclick="dismiss('${s.id}')">移除</button>
  </div></div>`;}
 function safeCard(s){try{return card(s||{});}catch(e){return '<div class="card">信号渲染异常（已隔离，不影响其他信号）：'+esc(e&&e.message||e)+'</div>';}}
@@ -899,7 +1105,7 @@ async function manualRefresh(){
   if(r.kol_error)msg+='（观潮：'+r.kol_error+'）';
   toast(msg);$('refresh-note').textContent=msg;
  }catch(e){toast('刷新失败：'+e);$('refresh-note').textContent='';}
- b.disabled=false;b.textContent='⟳ 立刻刷新';}
+ b.disabled=false;b.textContent='立刻刷新';}
 async function dismiss(id){SELECTED.delete(id);
  await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
 async function removeInfeasible(){
@@ -1694,7 +1900,14 @@ es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);
 es.addEventListener('prices',onPrices);
 
 /* ===== AI 分析（辩论） ===== */
-const DB_ROLES=[['tech','📐 技术分析师'],['fund','💰 资金与微观结构'],['news','📰 消息面'],['bull','🐂 多头研究员'],['bear','🐻 空头研究员'],['risk','🛡 风险经理']];
+const DB_ROLES=[['tech','技术分析师'],['fund','资金与微观结构'],['news','消息面'],['bull','多头研究员'],['bear','空头研究员'],['risk','风险经理']];
+
+const DB_AVA={tech:'<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>',
+fund:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg>',
+news:'<svg viewBox="0 0 24 24"><path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/></svg>',
+bull:'<svg viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>',
+bear:'<svg viewBox="0 0 24 24"><path d="m22 17-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/></svg>',
+risk:'<svg viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>'};
 let DB_JOB=null,DB_TIMER=null;const DB_FOLDED=new Set();
 function dbEstimate(){const n=+$('db-rounds').value;
  $('db-est').textContent='预计 '+(6+2*n)+' 次模型调用'+(n==0?'（无辩论）':'')+'，无争议会自动早停';}
@@ -1746,7 +1959,7 @@ function dbVerdictHtml(v){if(!v)return'';
  const warn=((v.data_quality||{}).warnings||[]).join('；');
  let h='<div class="db-card db-verdict'+(DB_FOLDED.has('verdict')?' folded':'')+
   '" data-fold="verdict"><h3 onclick="dbFold(\'verdict\')"><span class="fold">▾</span>'+
-  '<span class="db-ava">🛡</span>裁决摘要</h3><div class="db-vbody">';
+  '<span class="db-ava">'+DB_AVA.risk+'</span>裁决摘要</h3><div class="db-vbody">';
  h+='<div class="db-hero"><div class="db-action">'+esc(act)+'</div>';
  if(bias)h+='<span class="db-pill '+bias[1]+'">市场偏向 · '+bias[0]+'</span>';
  if(style||setup)h+='<span class="db-pill">'+esc([style,setup].filter(Boolean).join(' · '))+'</span>';
@@ -1792,11 +2005,10 @@ function dbRender(j){dbSteps(j);
  $('db-foldbar').style.display=j.cards.length?'flex':'none';
  $('db-cards').innerHTML=dbVerdictHtml(j.verdict)+
  j.cards.map((c,i)=>{const raw=dbJsonRaw(c.text);const key='c'+i;
-  const sp=c.title.indexOf(' '),ava=sp>0?c.title.slice(0,sp):'🤖',
-   ttl=sp>0?c.title.slice(sp+1):c.title;
+  const ttl=c.title.replace(/^\S+\s+/,'');
   return '<div class="db-card r-'+esc(c.role)+(DB_FOLDED.has(key)?' folded':'')+
   '" data-fold="'+key+'"><h3 onclick="dbFold(\''+key+'\')"><span class="fold">▾</span>'+
-  '<span class="db-ava">'+esc(ava)+'</span>'+esc(ttl)+
+  '<span class="db-ava">'+(DB_AVA[c.role]||DB_AVA.risk)+'</span>'+esc(ttl)+
   ' <span class="meta">'+esc(c.model||'')+' · '+esc(c.at||'')+'</span></h3>'+
   '<div class="db-body">'+dbMd(c.text)+(c.streaming?'<span class="db-cursor"></span>':'')+'</div>'+
   (raw?'<details><summary>机器可读裁决 JSON（程序校验用，一般不用看）</summary><pre>'+esc(raw)+'</pre></details>':'')+
