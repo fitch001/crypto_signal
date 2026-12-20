@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.6.0
+// @version      1.7
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -109,15 +109,28 @@
   // 否则解析 HH:MM（今天，晚于当前时刻则算昨天）
   function parseMsgTime(el, text) {
     const title = el && (el.getAttribute('title') || '');
+    // 中文全日期 title: 2026年12月20日 下午1:40 / 2026-12-20 13:40
+    const full = (title || '').match(
+      /(\d{4})[-年\/](\d{1,2})[-月\/](\d{1,2})日?\D{0,4}?(上午|下午|凌晨|晚上|中午|AM|PM)?\s*(\d{1,2}):(\d{2})/i);
+    if (full) {
+      let h = +full[5];
+      if (/下午|晚上|PM/i.test(full[4] || '') && h < 12) h += 12;
+      if (/上午|凌晨|AM/i.test(full[4] || '') && h === 12) h = 0;
+      const d = new Date(+full[1], +full[2] - 1, +full[3], h, +full[6]);
+      if (!isNaN(d)) return Math.floor(d.getTime() / 1000);
+    }
     if (title) {
       const d = new Date(title);
       if (!isNaN(d)) return Math.floor(d.getTime() / 1000);
     }
-    const m = (text || '').match(/(\d{1,2}):(\d{2})/);
+    const m = (text || '').match(/(上午|下午|凌晨|晚上|中午|AM|PM)?\s*(\d{1,2}):(\d{2})/i);
     if (!m) return null;
+    let h = +m[2];
+    if (/下午|晚上|PM/i.test(m[1] || '') && h < 12) h += 12;
+    if (/上午|凌晨|AM/i.test(m[1] || '') && h === 12) h = 0;
     const now = new Date();
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(),
-                       +m[1], +m[2]);
+                       h, +m[3]);
     if (d.getTime() > now.getTime() + 5 * 60000) d.setDate(d.getDate() - 1);
     return Math.floor(d.getTime() / 1000);
   }

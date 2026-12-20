@@ -265,6 +265,35 @@ def clear_board(now=None):
         return on_board
 
 
+def recent_duplicate(source, source_name, raw_text, within=600):
+    """同来源同群同原文 within 秒内已入库 -> True（脚本重复送达去重）。"""
+    with _lock:
+        c = conn()
+        r = c.execute(
+            """SELECT 1 FROM signals WHERE source=? AND source_name=?
+               AND raw_text=? AND created_at>? LIMIT 1""",
+            (source, source_name, raw_text, time.time() - within)).fetchone()
+        return bool(r)
+
+
+def rescue_stale(sig):
+    """已入库但 signal_time 过旧被挡在板外的卡：同 id 带着更新的
+    消息时间重送时修正时间并回板（手动移除过的卡不复活）。"""
+    with _lock:
+        c = conn()
+        r = c.execute(
+            "SELECT signal_time, dismissed, remove_reason FROM signals"
+            " WHERE id=?", (sig["id"],)).fetchone()
+        if not r or r[1] or r[2]:
+            return False
+        if sig["signal_time"] > r[0] + 60:
+            c.execute("UPDATE signals SET signal_time=? WHERE id=?",
+                      (sig["signal_time"], sig["id"]))
+            c.commit()
+            return True
+        return False
+
+
 def board(now=None):
     now = now or time.time()
     with _lock:

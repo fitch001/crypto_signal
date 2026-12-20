@@ -302,6 +302,12 @@ async def _finish(sig, cfg, diag_out=None):
         if _on_new:
             await _on_new(sig["id"])
         return True
+    if db.rescue_stale(sig):
+        if diag_out is not None:
+            diag_out["result"] = "已修正消息时间并上板"
+        if _on_new:
+            await _on_new(sig["id"])
+        return True
     if diag_out is not None:
         diag_out["result"] = "重复入库去重"
     return False
@@ -599,6 +605,19 @@ async def ingest_web(name, text, key, ts=None):
     from datetime import datetime, timezone
     msg_date = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
     diag = {}
+    if db.recent_duplicate("safextm", name, text):
+        diag["result"] = "重复去重（同文10分钟内）"
+        prepared = None
+        sid = None
+        result = diag["result"]
+        st = state.status["webmon"]
+        recent = st.setdefault("recent", [])
+        recent.append({"time": time.time(), "chat": name,
+                       "text": (text or "")[:80].replace("\n", " "),
+                       "result": result})
+        del recent[:-20]
+        st["last_result"] = result
+        return None
     prepared = _prepare(name, name, text, key, msg_date,
                         source="safextm", kind_override="channel",
                         diag_out=diag)
