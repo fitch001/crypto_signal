@@ -575,6 +575,15 @@ form.settings label{color:#94a3b8}
 .db-step.on i{background:#a78bfa;box-shadow:0 0 0 4px rgba(139,92,246,.22)}
 .db-step.done{color:#6ee7b7}.db-step.done i{background:#34d399}
 .db-card details pre{background:rgba(2,6,23,.6);border-radius:12px}
+
+.db-form{display:flex;align-items:flex-end;gap:14px;margin-top:16px;flex-wrap:wrap}
+.db-field{display:flex;flex-direction:column;gap:7px}
+.db-field label{font-size:12px;color:#94a3b8;letter-spacing:1px;font-weight:500}
+.db-field input,.db-field select{height:44px;min-height:44px;width:200px;
+ padding:0 14px;border-radius:12px;font-size:14px}
+#db-start{height:44px;min-height:44px;padding:0 30px;font-size:15px;border-radius:12px}
+.db-est{color:#64748b;font-size:12.5px;padding-bottom:13px}
+#db-question{min-height:96px}
 </style></head><body>
 <div id="bg-orbs"><i class="o1"></i><i class="o2"></i><i class="o3"></i></div>
 <div id="app">
@@ -687,14 +696,20 @@ form.settings label{color:#94a3b8}
       <div class="panel">
         <div class="sec" style="margin-top:0">AI 分析（多级分析师 + 多空辩论 + 风险经理）</div>
         <textarea id="db-question" style="min-height:80px" placeholder="随便问，格式不限。例如：BTC 短线能不能多？我刚 96500 进的多单要不要跑？或者贴一段别人的分析让我核验。系统自动识别币种并附实时数据。"></textarea>
-        <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
-          <input id="db-coin" placeholder="币种（可空，自动识别）" style="width:170px">
-          <label>辩论轮数 <select id="db-rounds" onchange="dbEstimate()">
+        <div class="db-form">
+          <div class="db-field">
+            <label for="db-coin">币种</label>
+            <input id="db-coin" placeholder="可空，自动识别">
+          </div>
+          <div class="db-field">
+            <label for="db-rounds">辩论轮数</label>
+            <select id="db-rounds" onchange="dbEstimate()">
             <option value="0">0 轮（最快）</option><option value="1" selected>1 轮</option>
             <option value="2">2 轮</option><option value="3">3 轮</option>
-            <option value="4">4 轮</option><option value="5">5 轮</option></select></label>
+            <option value="4">4 轮</option><option value="5">5 轮</option></select>
+          </div>
           <button class="btn" id="db-start" onclick="dbStart()">开始分析</button>
-          <span class="hint" id="db-est" style="margin:0"></span>
+          <span class="db-est" id="db-est"></span>
         </div>
         <div class="db-steps" id="db-steps"></div><div class="hint" id="db-stage"></div>
       </div>
