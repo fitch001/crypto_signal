@@ -516,3 +516,9 @@
   油猴脚本换成新版 v1.7（tools/safextm-webmon.user.js）。
   换完脚本后在群里等下一条新消息，或控制台 webmonResend()
   重发当前群可见消息，之前那张 ETH 卡会自动修正时间上板。
+
+## v4.46 旧卡救援移到去重之前
+- v4.45 救援在入库失败分支，但同 id 去重（_claim 查 db）在更
+  前面拦截，救援走不到。改为 ingest_web 入口先救援再去重。
+- 更新：托盘退出 → git pull → start.bat（顶栏 v4.46），脚本
+  保持 v1.7。更新后控制台 webmonResend() 重发，ETH 卡回板。

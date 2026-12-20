@@ -605,6 +605,20 @@ async def ingest_web(name, text, key, ts=None):
     from datetime import datetime, timezone
     msg_date = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
     diag = {}
+    # 旧时间卡救援优先于一切去重：同 id 带更新消息时间重送 -> 修正回板
+    if ts and db.rescue_stale({"id": f"safextm:{name}:{key}",
+                               "signal_time": ts}):
+        diag["result"] = "已修正消息时间并上板"
+        st = state.status["webmon"]
+        recent = st.setdefault("recent", [])
+        recent.append({"time": time.time(), "chat": name,
+                       "text": (text or "")[:80].replace("\n", " "),
+                       "result": diag["result"]})
+        del recent[:-20]
+        st["last_result"] = diag["result"]
+        if _on_new:
+            await _on_new(f"safextm:{name}:{key}")
+        return f"safextm:{name}:{key}"
     if db.recent_duplicate("safextm", name, text):
         diag["result"] = "重复去重（同文10分钟内）"
         prepared = None
