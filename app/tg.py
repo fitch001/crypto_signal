@@ -293,7 +293,10 @@ async def _finish(sig, cfg, diag_out=None):
             state.diag_inc("live_attached", claimed)
             log.info("TG 开仓卡认领孤儿动态 %s 条 -> %s", claimed, sig["id"])
         if diag_out is not None:
-            diag_out["result"] = "已入库上板"
+            age_h = (time.time() - sig["signal_time"]) / 3600
+            diag_out["result"] = (
+                "已入库上板" if age_h <= 12 else
+                f"已入库但消息已超12小时（{age_h:.1f}小时前），不上板")
         state.diag_inc("inserted")
         state.mark_signal(sig.get("source") if sig.get("source") in state.status else "tg")
         if _on_new:
