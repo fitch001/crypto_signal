@@ -626,6 +626,18 @@ form.settings label{color:#94a3b8}
 #db-start:disabled{background:rgba(255,255,255,.1);color:#64748b;box-shadow:none;
  cursor:wait;transform:none;filter:none}
 .db-composer-hint{color:#475569;font-size:12px;margin:10px 6px 0}
+
+#back-top{position:fixed;right:26px;bottom:26px;z-index:90;width:44px;height:44px;
+ border-radius:50%;border:1px solid rgba(255,255,255,.16);cursor:pointer;
+ background:rgba(20,16,40,.72);backdrop-filter:blur(16px);
+ -webkit-backdrop-filter:blur(16px);color:#e2e8f0;display:flex;align-items:center;
+ justify-content:center;opacity:0;pointer-events:none;transform:translateY(10px);
+ transition:all .22s ease;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+#back-top svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2.2;
+ stroke-linecap:round;stroke-linejoin:round}
+#back-top.show{opacity:1;pointer-events:auto;transform:none}
+#back-top:hover{background:var(--grad);color:#fff;border-color:transparent;
+ box-shadow:0 12px 32px rgba(139,92,246,.4)}
 </style></head><body>
 <div id="bg-orbs"><i class="o1"></i><i class="o2"></i><i class="o3"></i></div>
 <div id="app">
@@ -2109,4 +2121,14 @@ function dbPreset(kind){if(kind=='all'){DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-mo
  DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value=
   ['risk','bull','bear'].includes(k)?strong:fast;});
  toast('已按智能分档填好，记得保存设置');}
-</script></body></html>
+</script><button id="back-top" title="返回顶部" onclick="window.scrollTo({top:0,behavior:'smooth'});document.querySelector('main')?.scrollTo({top:0,behavior:'smooth'})">
+<svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+<script>
+(function(){var b=document.getElementById('back-top');
+function chk(){var y=window.scrollY||document.documentElement.scrollTop;
+ var m=document.querySelector('main');if(m)y=Math.max(y,m.scrollTop);
+ b.classList.toggle('show',y>400);}
+window.addEventListener('scroll',chk,{passive:true});
+document.addEventListener('scroll',chk,{passive:true,capture:true});chk();})();
+</script>
+</body></html>
