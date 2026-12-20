@@ -603,6 +603,11 @@ async def ingest_web(name, text, key, ts=None):
     """SafeXTM 网页监控接入：与 TG 同流水线（预筛/AI识别/入库/通知）。
     发单群按 channel 放宽预筛；key 为脚本给的消息指纹，重复发送去重。"""
     from datetime import datetime, timezone
+    # 下午误解析纠正：旧脚本把「下午1:30」算成凌晨，送来时间正好
+    # 比现在早约 12 小时且本地小时 <12 -> 按下午 +12 小时
+    if ts and 11 * 3600 < time.time() - ts < 13 * 3600:
+        if datetime.fromtimestamp(ts).hour < 12:
+            ts += 12 * 3600
     msg_date = datetime.fromtimestamp(ts, tz=timezone.utc) if ts else None
     diag = {}
     # 旧时间卡救援优先于一切去重：同 id 带更新消息时间重送 -> 修正回板
