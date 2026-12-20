@@ -264,3 +264,11 @@ async def chat_stream(cfg, messages):
                     continue
                 if text:
                     yield text
+
+
+async def complete(cfg, messages, timeout=120):
+    """非流式补全（辩论流水线用），收集 chat_stream 全文。"""
+    parts = []
+    async for delta in chat_stream(cfg, messages):
+        parts.append(delta)
+    return "".join(parts)
