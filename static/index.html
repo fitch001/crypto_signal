@@ -88,6 +88,12 @@ a{color:#6cb2ff}
 .selbox{width:17px;height:17px;cursor:pointer;accent-color:var(--accent);flex:0 0 auto}
 .btn.small{padding:5px 13px;font-size:12.5px;border-radius:8px}
 #content{padding:20px 22px 44px;max-width:1560px;width:100%;margin:0 auto}
+.db-card{background:linear-gradient(180deg,#121c2b,#0f1826);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.db-card h3{margin:0 0 8px;font-size:15px}
+.db-card .meta{color:#8a94a6;font-size:12px;font-weight:normal}
+.db-card pre{white-space:pre-wrap;word-break:break-word;font:13.5px/1.7 inherit;margin:0}
+.db-verdict{border-color:rgba(59,130,246,.55)}
+.db-hist{cursor:pointer}
 .view{display:none}.view.on{display:block;animation:fadein .22s ease}
 @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 /* ===== overview ===== */
@@ -293,6 +299,8 @@ textarea{min-height:150px;line-height:1.6}
     <a data-view="tg" onclick="show('tg')">✈<span class="lbl">TG 信号</span><span class="cnt" id="cnt-tg">0</span></a>
     <a data-view="kol" onclick="show('kol')">◎<span class="lbl">观潮信号</span><span class="cnt" id="cnt-kol">0</span></a>
     <a data-view="safextm" onclick="show('safextm')">🛡<span class="lbl">SafeXTM 信号</span><span class="cnt" id="cnt-safextm">0</span></a>
+    <div class="grp">AI</div>
+    <a data-view="debate" onclick="show('debate')">🤖<span class="lbl">AI 分析</span></a>
     <div class="grp">图表</div>
     <a data-view="chart" onclick="show('chart')">📈<span class="lbl">图表</span></a>
     <div class="grp">系统</div>
@@ -386,6 +394,27 @@ textarea{min-height:150px;line-height:1.6}
       <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标 ATR通道(EMA20±2×ATR14)、EMA65、EMA144、成交量、RSI(14) 副图（30/50/70 参考线）默认显示，布林带(20,2) 与 MACD(12,26,9) 保留但默认不显示，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮缩放时间、价格轴上滚轮或 Ctrl/Shift+滚轮缩放价格（Y 轴）、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。ATR/RSI/EMA 均为手写 Wilder 标准口径。RSI 看方向与衰竭（50 中轴、70/30 极端、背离），ATR 看波动与止损宽度（止损参考 1~1.5 倍 ATR）。</div>
     </section>
     <!-- 设置 -->
+    <section class="view" id="view-debate">
+      <div class="panel">
+        <div class="sec" style="margin-top:0">🤖 AI 分析（多级分析师 + 多空辩论 + 风险经理）</div>
+        <textarea id="db-question" style="min-height:80px" placeholder="随便问，格式不限。例如：BTC 短线能不能多？我刚 96500 进的多单要不要跑？或者贴一段别人的分析让我核验。系统自动识别币种并附实时数据。"></textarea>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+          <input id="db-coin" placeholder="币种（可空，自动识别）" style="width:170px">
+          <label>辩论轮数 <select id="db-rounds" onchange="dbEstimate()">
+            <option value="0">0 轮（最快）</option><option value="1" selected>1 轮</option>
+            <option value="2">2 轮</option><option value="3">3 轮</option>
+            <option value="4">4 轮</option><option value="5">5 轮</option></select></label>
+          <button class="btn" id="db-start" onclick="dbStart()">开始分析</button>
+          <span class="hint" id="db-est" style="margin:0"></span>
+        </div>
+        <div class="hint" id="db-stage"></div>
+      </div>
+      <div id="db-cards"></div>
+      <div class="panel" style="margin-top:14px">
+        <div class="sec" style="margin-top:0">最近分析（点开回看）</div>
+        <div id="db-history"></div>
+      </div>
+    </section>
     <section class="view" id="view-settings">
       <div class="panel">
       <div id="msg"></div>
@@ -425,6 +454,15 @@ textarea{min-height:150px;line-height:1.6}
         </div>
         <div class="hint">v4.16 起默认分析提示词升级为 V2 框架（评分/置信度/入场状态/强制否决），分析时自动附多周期指标、资金费率与 OI 数据。你已保存的旧提示词不会被自动覆盖，点「恢复默认提示词（V2）」换新后记得保存设置。</div>
       </div>
+      <div class="sec">AI 分析角色模型（留空 = 用上面主模型）</div>
+      <div class="hint">每个角色可单独配模型；接口地址/Key 留空则用主接口只换模型名。辩论复用多头/空头模型。</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn ghost small" onclick="dbPreset('all')">一键：全部用主模型</button>
+        <input id="db-strong" list="models" placeholder="强模型（风险经理+多空）" style="width:200px">
+        <input id="db-fast" list="models" placeholder="快模型（分析师）" style="width:200px">
+        <button class="btn ghost small" onclick="dbPreset('tier')">一键：智能分档</button>
+      </div>
+      <div id="db-role-rows"></div>
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
       <label>弹窗范围</label><select id="notify_mode">
@@ -471,7 +509,7 @@ textarea{min-height:150px;line-height:1.6}
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
 const SELECTED=new Set(); /* 勾选的信号 id；切页/筛选/SSE 刷新都保留，只剔除已下板的 */
-const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',safextm:'SafeXTM 信号',chart:'图表',settings:'设置'};
+const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',safextm:'SafeXTM 信号',chart:'图表',debate:'AI 分析',settings:'设置'};
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
@@ -479,6 +517,8 @@ function show(v){VIEW=v;
  $('view-list').classList.toggle('on',['all','tg','kol','safextm'].includes(v));
  $('view-settings').classList.toggle('on',v=='settings');
  $('view-chart').classList.toggle('on',v=='chart');
+ $('view-debate').classList.toggle('on',v=='debate');
+ if(v=='debate'){dbEstimate();dbLoadHistory();}
  if(v=='chart')initChart();
  if(v=='settings')loadSettings();
  if(['all','tg','kol','safextm'].includes(v))renderList();
@@ -870,6 +910,8 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);
+ if(c.debate_rounds!=null)$('db-rounds').value=String(c.debate_rounds);
+ dbRoleRows(c.debate_roles);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
@@ -877,7 +919,8 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.llm_auto_analyze=$('llm_auto_analyze').value=='true';o.lan_enabled=$('lan_enabled').value=='true';
  o.llm_semantic_enabled=$('llm_semantic_enabled').value=='true';
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
- o.tg_debug_log=$('tg_debug_log').value=='true';return o;}
+ o.tg_debug_log=$('tg_debug_log').value=='true';
+ o.debate_roles=dbCollectRoles();o.debate_rounds=+$('db-rounds').value;return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
 async function tgSendCode(){await saveSettings();const r=await(await fetch('/api/tg/send_code',{method:'POST'})).json();
@@ -1558,4 +1601,77 @@ function onPrices(e){
 const es=new EventSource('/api/events');es.addEventListener('new',refresh);
 es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);
 es.addEventListener('prices',onPrices);
+
+/* ===== AI 分析（辩论） ===== */
+const DB_ROLES=[['tech','📐 技术分析师'],['fund','💰 资金与微观结构'],['news','📰 消息面'],['bull','🐂 多头研究员'],['bear','🐻 空头研究员'],['risk','🛡 风险经理']];
+let DB_JOB=null,DB_TIMER=null;
+function dbEstimate(){const n=+$('db-rounds').value;
+ $('db-est').textContent='预计 '+(6+2*n)+' 次模型调用'+(n==0?'（无辩论）':'')+'，无争议会自动早停';}
+async function dbStart(){const q=$('db-question').value.trim();
+ if(!q){toast('先输入问题');return;}
+ $('db-start').disabled=true;$('db-cards').innerHTML='';
+ $('db-stage').textContent='启动中…';
+ const r=await(await fetch('/api/debate',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({question:q,coin:$('db-coin').value.trim(),rounds:+$('db-rounds').value})})).json();
+ if(!r.ok){$('db-stage').textContent='启动失败：'+(r.error||'');$('db-start').disabled=false;return;}
+ DB_JOB=r.job.id;dbPoll();}
+async function dbPoll(){clearTimeout(DB_TIMER);
+ const r=await(await fetch('/api/debate/'+DB_JOB)).json();
+ if(!r.ok){$('db-stage').textContent=r.error||'任务丢失';$('db-start').disabled=false;return;}
+ const j=r.job;dbRender(j);
+ $('db-stage').textContent=(j.coin?j.coin+' · ':'')+(j.intent?j.intent+' · ':'')+j.stage+(j.error?' · '+j.error:'');
+ if(j.status=='running'){DB_TIMER=setTimeout(dbPoll,2000);}
+ else{$('db-start').disabled=false;dbLoadHistory();}}
+function dbVerdictHtml(v){if(!v)return'';
+ const act={long:'🟢 做多',short:'🔴 做空',wait:'⏸ 观望',hold:'继续持有',move_sl:'移动止损',reduce:'减仓',exit:'离场',review_only:'观点评判',no_data:'无数据'}[v.action]||v.action||'';
+ const p=v.execution_plan||{},w=v.watch_scenario||{},pa=v.position_advice||{};
+ let rows=[['动作',act],['市场偏向',v.market_bias],['置信度',v.confidence],
+  ['风格/类型',[v.trade_style,v.setup_type].filter(Boolean).join(' / ')||null],
+  ['入场区',p.entry_zone],['入场触发',p.entry_trigger],['止损',p.stop_loss],
+  ['TP1/2/3',[p.tp1,p.tp2,p.tp3].map(x=>x??'—').join(' / ')],
+  ['加权盈亏比',p.weighted_rr],['有效期至',p.valid_until||w.valid_until],
+  ['取消条件',p.cancel_condition||w.cancel_condition],
+  ['转多触发',w.long_trigger],['转空触发',w.short_trigger],
+  ['防守止损',pa.defense_stop_loss],['目标区',pa.target_zone],
+  ['失效条件',v.invalidation]];
+ rows=rows.filter(r=>r[1]!=null&&r[1]!==''&&r[1]!=='— / — / —');
+ const warn=((v.data_quality||{}).warnings||[]).join('；');
+ return '<div class="db-card db-verdict"><h3>🛡 裁决摘要</h3><pre>'+
+  esc(rows.map(r=>r[0]+'：'+r[1]).join('\n'))+(warn?'\n⚠ '+esc(warn):'')+'</pre></div>';}
+function dbRender(j){$('db-cards').innerHTML=dbVerdictHtml(j.verdict)+
+ j.cards.map(c=>'<div class="db-card"><h3>'+esc(c.title)+
+  ' <span class="meta">'+esc(c.model||'')+' · '+esc(c.at||'')+'</span></h3><pre>'+
+  esc(c.text)+'</pre></div>').join('');}
+async function dbLoadHistory(){try{
+ const r=await(await fetch('/api/debate-history')).json();
+ $('db-history').innerHTML=(r.history||[]).map((h,i)=>{
+  const v=h.verdict||{};
+  return '<div class="db-hist" onclick="dbShowHist('+i+')" style="padding:7px 0;border-bottom:1px solid var(--line)">'+
+   esc((h.created_at||'').slice(5,16).replace('T',' '))+' · '+esc(h.coin||'无币种')+
+   ' · '+esc(v.action||h.intent||'')+(v.confidence!=null?' · 置信度 '+v.confidence:'')+
+   '<br><span style="color:#8a94a6">'+esc((h.question||'').slice(0,80))+'</span></div>';}).join('')
+  ||'<div class="hint">暂无记录</div>';
+ window._dbHist=r.history||[];}catch(e){}}
+function dbShowHist(i){const h=(window._dbHist||[])[i];if(!h)return;
+ $('db-question').value=h.question||'';dbRender(h);
+ $('db-stage').textContent='回看历史 · '+(h.created_at||'');
+ window.scrollTo(0,0);}
+/* 角色模型配置（设置页） */
+function dbRoleRows(roles){roles=roles||{};
+ $('db-role-rows').innerHTML=DB_ROLES.map(([k,label])=>{const rc=roles[k]||{};
+  return '<label>'+label+'</label><div class="row" style="gap:6px;flex-wrap:wrap">'+
+  '<input id="dbr-'+k+'-model" list="models" placeholder="模型名（空=主模型）" style="width:190px" value="'+esc(rc.model||'')+'">'+
+  '<input id="dbr-'+k+'-url" placeholder="独立接口地址（可空）" style="width:220px" value="'+esc(rc.base_url||'')+'">'+
+  '<input id="dbr-'+k+'-key" type="password" placeholder="独立 Key（可空）" style="width:170px" value="'+esc(rc.api_key||'')+'"></div>';}).join('');}
+function dbCollectRoles(){const o={};
+ DB_ROLES.forEach(([k])=>{const m=$('dbr-'+k+'-model');if(!m)return;
+  o[k]={model:m.value.trim(),base_url:$('dbr-'+k+'-url').value.trim(),api_key:$('dbr-'+k+'-key').value.trim()};});
+ return o;}
+function dbPreset(kind){if(kind=='all'){DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value='';});
+  toast('已清空角色模型，全部用主模型，记得保存设置');return;}
+ const strong=$('db-strong').value.trim(),fast=$('db-fast').value.trim();
+ if(!strong||!fast){toast('先填强模型和快模型');return;}
+ DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value=
+  ['risk','bull','bear'].includes(k)?strong:fast;});
+ toast('已按智能分档填好，记得保存设置');}
 </script></body></html>

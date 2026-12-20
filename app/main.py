@@ -3,7 +3,7 @@ import asyncio, time, hashlib, json, logging, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from . import binance, chart, config, db, feed, kol, llm, logclean, notify, state, tg
+from . import binance, chart, config, db, debate, feed, kol, llm, logclean, notify, state, tg
 
 log = logging.getLogger("signal-app.main")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -518,6 +518,12 @@ async def get_settings():
     # v4.16: 旧 config.json 里的旧分析提示词不自动覆盖，设置页
     # 提供「恢复默认提示词（V2）」一键换新；这里下发默认文本与
     # 当前是否已是默认，供前端提示。
+    roles = {}
+    for role, rc in (cfg.get("debate_roles") or {}).items():
+        rc = dict(rc or {})
+        rc["api_key"] = "********" if rc.get("api_key") else ""
+        roles[role] = rc
+    cfg["debate_roles"] = roles
     cfg["default_llm_prompt"] = config.DEFAULT_PROMPT
     cfg["llm_prompt_is_default"] = \
         cfg.get("llm_prompt") == config.DEFAULT_PROMPT
@@ -528,6 +534,11 @@ async def get_settings():
 async def save_settings(request: Request):
     body = await request.json()
     body = {k: v for k, v in body.items() if v != "********"}
+    if isinstance(body.get("debate_roles"), dict):
+        old_roles = config.load().get("debate_roles") or {}
+        for role, rc in body["debate_roles"].items():
+            if isinstance(rc, dict) and rc.get("api_key") in ("", "********"):
+                rc["api_key"] = (old_roles.get(role) or {}).get("api_key", "")
     # 用户在设置页手动改了观潮 cookie -> 来源标记手动 (自动登录写回不走这里)
     if body.get("kol_cookie") and \
             body["kol_cookie"] != config.load().get("kol_cookie"):
@@ -636,3 +647,28 @@ async def webmon_messages(request: Request):
     if inserted:
         state.broadcast("refresh", {})
     return {"ok": True, "inserted": inserted, "results": results}
+
+
+# ---- AI 分析页：多级分析师 + 多空辩论 + 风险经理 ----
+@app.post("/api/debate")
+async def debate_start(request: Request):
+    body = await request.json()
+    job, err = debate.start(body.get("question", ""), body.get("coin", ""),
+                            body.get("rounds"))
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
+    return {"ok": True, "job": job}
+
+
+@app.get("/api/debate-history")
+async def debate_history():
+    return {"ok": True, "history": debate.history()}
+
+
+@app.get("/api/debate/{job_id}")
+async def debate_get(job_id: str):
+    job = debate.JOBS.get(job_id)
+    if not job:
+        return JSONResponse({"ok": False, "error": "任务不存在（程序重启后清）"},
+                            status_code=404)
+    return {"ok": True, "job": job}
