@@ -1651,7 +1651,7 @@ function dbMd(t){let h=esc(t||'');
  for(const ln of lines){const s=ln.trim();
   if(/^#{1,4}\s/.test(s)){if(inUl){out+='</ul>';inUl=false;}
    out+='<h4>'+s.replace(/^#{1,4}\s*/,'')+'</h4>';}
-  else if(/^[-·•]\s/.test(s)||/^\d+[)）.]\s/.test(s)){
+  else if(/^[-·•]\s/.test(s)||/^\d+[\x29）.]\s/.test(s)){
    if(!inUl){out+='<ul>';inUl=true;}
    out+='<li>'+s.replace(/^[-·•]\s*/,'')+'</li>';}
   else{if(inUl){out+='</ul>';inUl=false;}
