@@ -88,38 +88,95 @@ a{color:#6cb2ff}
 .selbox{width:17px;height:17px;cursor:pointer;accent-color:var(--accent);flex:0 0 auto}
 .btn.small{padding:5px 13px;font-size:12.5px;border-radius:8px}
 #content{padding:20px 22px 44px;max-width:1560px;width:100%;margin:0 auto}
-.db-card{background:linear-gradient(180deg,#121c2b,#0f1826);border:1px solid var(--line);border-left:3px solid #3b82f6;border-radius:12px;padding:14px 18px;margin:10px 0}
-.db-card.r-tech{border-left-color:#38bdf8}.db-card.r-fund{border-left-color:#f59e0b}
-.db-card.r-news{border-left-color:#a78bfa}.db-card.r-bull{border-left-color:#22c55e}
-.db-card.r-bear{border-left-color:#ef4444}.db-card.r-risk{border-left-color:#3b82f6}
-.db-card h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:8px}
-.db-card .meta{color:#8a94a6;font-size:12px;font-weight:normal;margin-left:auto}
-.db-body{font-size:13.5px;line-height:1.75;color:#dbe7f5;word-break:break-word}
-.db-body h4{margin:12px 0 4px;font-size:14px;color:#fff}
-.db-body ul{margin:4px 0;padding-left:20px}
-.db-body li{margin:2px 0}
-.db-body p{margin:4px 0}
-.db-body b{color:#fff}
-.db-body code{background:rgba(255,255,255,.08);padding:1px 5px;border-radius:4px;font-size:12.5px}
-.db-cursor{display:inline-block;width:7px;height:14px;background:#3b82f6;vertical-align:-2px;animation:dbblink .8s steps(1) infinite}
-@keyframes dbblink{50%{opacity:0}}
-.db-verdict{border:1px solid rgba(59,130,246,.55);background:linear-gradient(180deg,#16263f,#101c2e)}
-.db-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 16px}
-.db-grid .k{color:#8a94a6;font-size:12px}
-.db-grid .v{font-size:14.5px;color:#fff;font-weight:600}
-.db-action{font-size:20px;font-weight:800}
-.db-steps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 2px}
-.db-step{padding:4px 12px;border-radius:999px;border:1px solid var(--line);color:#8a94a6;font-size:12.5px}
-.db-step.on{border-color:#3b82f6;color:#fff;background:rgba(59,130,246,.18)}
-.db-step.done{color:#22c55e;border-color:rgba(34,197,94,.4)}
-.db-card details{margin-top:8px;color:#8a94a6;font-size:12px}
-.db-card details pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px}
-.db-hist{cursor:pointer}
-.db-card h3{cursor:pointer;user-select:none}
-.db-card .fold{color:#8a94a6;font-size:12px;transition:transform .15s}
+#view-debate{max-width:1180px;margin:0 auto;font-size:14px;letter-spacing:-.2px}
+#view-debate .panel{background:#111722;border:1px solid rgba(255,255,255,.06);
+ border-radius:16px;padding:22px 24px;box-shadow:0 8px 32px rgba(0,0,0,.35)}
+#db-question{background:#0c1119;border:1px solid rgba(255,255,255,.08);border-radius:12px;
+ padding:14px 16px;font-size:14.5px;line-height:1.65;color:#e8eef7;resize:vertical}
+#db-question:focus{outline:none;border-color:rgba(96,165,250,.55);
+ box-shadow:0 0 0 3px rgba(59,130,246,.18)}
+#view-debate input,#view-debate select{background:#0c1119;
+ border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:9px 12px;color:#e8eef7}
+.db-steps{display:flex;align-items:center;gap:0;margin:16px 0 4px;flex-wrap:wrap}
+.db-step{display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;
+ color:#7d8aa0;font-size:12.5px;font-weight:500}
+.db-step i{width:7px;height:7px;border-radius:50%;background:#334155;flex:none}
+.db-step.on{color:#dbeafe;background:rgba(59,130,246,.14)}
+.db-step.on i{background:#60a5fa;box-shadow:0 0 0 4px rgba(59,130,246,.2)}
+.db-step.done{color:#86efac}.db-step.done i{background:#22c55e}
+.db-card{background:#111722;border:1px solid rgba(255,255,255,.06);border-radius:16px;
+ padding:20px 24px;margin:14px 0;box-shadow:0 8px 32px rgba(0,0,0,.3)}
+.db-card h3{margin:0 0 12px;font-size:14.5px;font-weight:600;color:#f1f5f9;
+ display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.db-ava{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;
+ justify-content:center;font-size:15px;flex:none;background:rgba(59,130,246,.14)}
+.r-tech .db-ava{background:rgba(56,189,248,.14)} .r-fund .db-ava{background:rgba(245,158,11,.14)}
+.r-news .db-ava{background:rgba(167,139,250,.16)} .r-bull .db-ava{background:rgba(34,197,94,.14)}
+.r-bear .db-ava{background:rgba(239,68,68,.14)} .r-risk .db-ava{background:rgba(96,165,250,.16)}
+.db-card .meta{margin-left:auto;color:#7d8aa0;font-size:11.5px;font-weight:400;
+ font-family:ui-monospace,Consolas,monospace;background:rgba(255,255,255,.04);
+ padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.05)}
+.db-card .fold{color:#5b6b82;font-size:11px;transition:transform .15s}
 .db-card.folded .fold{transform:rotate(-90deg)}
-.db-card.folded .db-body,.db-card.folded .db-grid,.db-card.folded .db-action,
-.db-card.folded details,.db-card.folded p{display:none}
+.db-card.folded .db-body,.db-card.folded .db-vbody,.db-card.folded details{display:none}
+.db-body{font-size:14px;line-height:1.8;color:#c3cede;word-break:break-word;
+ font-variant-numeric:tabular-nums}
+.db-body h4{margin:16px 0 6px;font-size:13.5px;font-weight:600;color:#e8eef7;
+ padding-left:10px;border-left:3px solid #3b82f6;line-height:1.4}
+.db-body h4:first-child{margin-top:0}
+.db-body ul{margin:6px 0;padding-left:4px;list-style:none}
+.db-body li{margin:3px 0;padding-left:16px;position:relative}
+.db-body li::before{content:"";position:absolute;left:2px;top:11px;width:5px;height:5px;
+ border-radius:50%;background:#475569}
+.db-body p{margin:6px 0}
+.db-body b{color:#f1f5f9;font-weight:600}
+.db-body code{background:rgba(255,255,255,.07);padding:1px 6px;border-radius:5px;
+ font-size:12.5px;font-family:ui-monospace,Consolas,monospace;color:#bfdbfe}
+.db-cursor{display:inline-block;width:7px;height:14px;background:#60a5fa;
+ vertical-align:-2px;border-radius:2px;animation:dbblink .8s steps(1) infinite}
+@keyframes dbblink{50%{opacity:0}}
+.db-card details{margin-top:12px;color:#64748b;font-size:12px}
+.db-card details pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;
+ background:#0c1119;border-radius:10px;padding:12px}
+/* 裁决卡 */
+.db-verdict{background:linear-gradient(180deg,#141e30,#101827);
+ border:1px solid rgba(96,165,250,.28)}
+.db-hero{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:4px 0 16px;
+ border-bottom:1px solid rgba(255,255,255,.06)}
+.db-action{font-size:30px;font-weight:700;letter-spacing:-.5px;color:#f8fafc}
+.db-pill{padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:600;
+ border:1px solid rgba(255,255,255,.1);color:#cbd5e1;background:rgba(255,255,255,.04)}
+.db-pill.bull{color:#86efac;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.1)}
+.db-pill.bear{color:#fca5a5;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.1)}
+.db-conf{margin-left:auto;text-align:right}
+.db-conf .n{font-size:26px;font-weight:700;color:#f8fafc;font-variant-numeric:tabular-nums}
+.db-conf .t{font-size:11.5px;color:#7d8aa0;letter-spacing:1px}
+.db-confbar{width:130px;height:5px;border-radius:99px;background:rgba(255,255,255,.08);
+ margin-top:5px;overflow:hidden}
+.db-confbar i{display:block;height:100%;border-radius:99px;background:#60a5fa}
+.db-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+ gap:12px;margin:16px 0}
+.db-tile{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.05);
+ border-radius:12px;padding:12px 14px}
+.db-tile .k{font-size:11.5px;color:#7d8aa0;letter-spacing:1px;margin-bottom:5px}
+.db-tile .v{font-size:16px;font-weight:600;color:#f1f5f9;
+ font-variant-numeric:tabular-nums;word-break:break-all}
+.db-trig{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+@media(max-width:820px){.db-trig{grid-template-columns:1fr}}
+.db-trig .box{border-radius:12px;padding:14px 16px;border:1px solid rgba(255,255,255,.06);
+ background:rgba(255,255,255,.02)}
+.db-trig .box.long{border-top:3px solid #22c55e}
+.db-trig .box.short{border-top:3px solid #ef4444}
+.db-trig .bt{font-size:13px;font-weight:600;margin-bottom:7px}
+.db-trig .box.long .bt{color:#86efac}.db-trig .box.short .bt{color:#fca5a5}
+.db-trig .bx{font-size:13.5px;line-height:1.75;color:#c3cede;
+ font-variant-numeric:tabular-nums}
+.db-note{margin:12px 0 0;padding:12px 16px;border-radius:12px;font-size:13.5px;
+ line-height:1.75;color:#c3cede;background:rgba(255,255,255,.02);
+ border:1px solid rgba(255,255,255,.05)}
+.db-note .k{font-size:11.5px;color:#7d8aa0;letter-spacing:1px;margin-bottom:4px}
+.db-warn{color:#fbbf24;border-color:rgba(245,158,11,.3);background:rgba(245,158,11,.06)}
+.db-hist{cursor:pointer}
 .view{display:none}.view.on{display:block;animation:fadein .22s ease}
 @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 /* ===== overview ===== */
@@ -1674,31 +1731,54 @@ function dbJsonRaw(t){const m=(t||'').match(/```json([\s\S]*?)```/);
  return m?m[1].trim():'';}
 function dbVerdictHtml(v){if(!v)return'';
  const act={long:'🟢 做多',short:'🔴 做空',wait:'⏸ 观望',hold:'继续持有',move_sl:'移动止损',reduce:'减仓',exit:'离场',review_only:'观点评判',no_data:'无数据'}[v.action]||v.action||'';
+ const bias={bullish:['偏多','bull'],bearish:['偏空','bear'],neutral:['无明显优势','']}[v.market_bias];
+ const style={left:'左侧',right:'右侧',none:'无结构优势'}[v.trade_style];
+ const setup={breakout:'突破',pullback:'回踩/抽高',reversal:'衰竭反转',range:'区间博弈'}[v.setup_type];
  const p=v.execution_plan||{},w=v.watch_scenario||{},pa=v.position_advice||{};
- let rows=[['市场偏向',v.market_bias],['置信度',v.confidence],
-  ['风格/类型',[v.trade_style,v.setup_type].filter(Boolean).join(' / ')||null],
-  ['入场区',p.entry_zone],['入场触发',p.entry_trigger],['止损',p.stop_loss],
-  ['TP1 / TP2 / TP3',[p.tp1,p.tp2,p.tp3].map(x=>x??'—').join(' / ')],
-  ['加权盈亏比',p.weighted_rr],['有效期至',p.valid_until||w.valid_until],
-  ['取消条件',p.cancel_condition||w.cancel_condition],
-  ['转多触发',w.long_trigger],['转空触发',w.short_trigger],
+ const fmtT=t=>t?String(t).slice(5,16).replace('T',' '):null;
+ let tiles=[['入场区',p.entry_zone],['止损',p.stop_loss],
+  ['TP1',p.tp1],['TP2',p.tp2],['TP3',p.tp3],
+  ['加权盈亏比',p.weighted_rr!=null?p.weighted_rr+' : 1':null],
   ['防守止损',pa.defense_stop_loss],['目标区',pa.target_zone],
-  ['失效条件',v.invalidation]];
- rows=rows.filter(r=>r[1]!=null&&r[1]!==''&&r[1]!=='— / — / —');
+  ['计划有效期至',fmtT(p.valid_until||w.valid_until)]]
+  .filter(r=>r[1]!=null&&r[1]!=='');
+ const conf=v.confidence;
  const warn=((v.data_quality||{}).warnings||[]).join('；');
- return '<div class="db-card db-verdict'+(DB_FOLDED.has('verdict')?' folded':'')+
-  '" data-fold="verdict"><h3 onclick="dbFold(\'verdict\')"><span class="fold">▾</span>🛡 裁决摘要</h3>'+
-  '<div class="db-action">'+esc(act)+'</div><div class="db-grid" style="margin-top:10px">'+
-  rows.map(r=>'<div><div class="k">'+esc(r[0])+'</div><div class="v">'+esc(r[1])+'</div></div>').join('')+
-  '</div>'+(warn?'<p style="color:#f59e0b;margin-top:10px">⚠ '+esc(warn)+'</p>':'')+'</div>';}
+ let h='<div class="db-card db-verdict'+(DB_FOLDED.has('verdict')?' folded':'')+
+  '" data-fold="verdict"><h3 onclick="dbFold(\'verdict\')"><span class="fold">▾</span>'+
+  '<span class="db-ava">🛡</span>裁决摘要</h3><div class="db-vbody">';
+ h+='<div class="db-hero"><div class="db-action">'+esc(act)+'</div>';
+ if(bias)h+='<span class="db-pill '+bias[1]+'">市场偏向 · '+bias[0]+'</span>';
+ if(style||setup)h+='<span class="db-pill">'+esc([style,setup].filter(Boolean).join(' · '))+'</span>';
+ if(conf!=null)h+='<div class="db-conf"><div class="n">'+conf+'</div>'+
+  '<div class="t">置信度</div><div class="db-confbar"><i style="width:'+
+  Math.max(0,Math.min(100,conf))+'%"></i></div></div>';
+ h+='</div>';
+ if(tiles.length)h+='<div class="db-tiles">'+tiles.map(r=>
+  '<div class="db-tile"><div class="k">'+esc(r[0])+'</div><div class="v">'+
+  esc(r[1])+'</div></div>').join('')+'</div>';
+ if(p.entry_trigger)h+='<div class="db-note"><div class="k">入场触发</div>'+
+  esc(p.entry_trigger)+'</div>';
+ if(w.long_trigger||w.short_trigger){
+  h+='<div class="db-trig">';
+  if(w.long_trigger)h+='<div class="box long"><div class="bt">🟢 转多触发</div>'+
+   '<div class="bx">'+esc(w.long_trigger)+'</div></div>';
+  if(w.short_trigger)h+='<div class="box short"><div class="bt">🔴 转空触发</div>'+
+   '<div class="bx">'+esc(w.short_trigger)+'</div></div>';
+  h+='</div>';}
+ const cancel=p.cancel_condition||w.cancel_condition;
+ if(cancel)h+='<div class="db-note"><div class="k">取消条件</div>'+esc(cancel)+'</div>';
+ if(v.invalidation)h+='<div class="db-note"><div class="k">失效条件</div>'+
+  esc(v.invalidation)+'</div>';
+ if(warn)h+='<div class="db-note db-warn">⚠ '+esc(warn)+'</div>';
+ return h+'</div></div>';}
 function dbSteps(j){const steps=['数据快照','三位分析师','多空立论','辩论','风险裁决'];
  let cur=0;const st=j.stage||'';
  if(/分析师/.test(st))cur=1;else if(/立论/.test(st))cur=2;
  else if(/辩论|早停|跳过/.test(st))cur=3;else if(/裁决|校验/.test(st))cur=4;
  if(j.status=='done')cur=5;
  $('db-steps').innerHTML=steps.map((x,i)=>
-  '<span class="db-step '+(i<cur?'done':i==cur?'on':'')+'">'+
-  (i<cur?'✓ ':'')+x+'</span>').join('');}
+  '<span class="db-step '+(i<cur?'done':i==cur?'on':'')+'"><i></i>'+x+'</span>').join('');}
 function dbFold(key){DB_FOLDED.has(key)?DB_FOLDED.delete(key):DB_FOLDED.add(key);
  document.querySelectorAll('[data-fold]').forEach(el=>{
   if(el.dataset.fold==key)el.classList.toggle('folded',DB_FOLDED.has(key));});}
@@ -1712,8 +1792,11 @@ function dbRender(j){dbSteps(j);
  $('db-foldbar').style.display=j.cards.length?'flex':'none';
  $('db-cards').innerHTML=dbVerdictHtml(j.verdict)+
  j.cards.map((c,i)=>{const raw=dbJsonRaw(c.text);const key='c'+i;
+  const sp=c.title.indexOf(' '),ava=sp>0?c.title.slice(0,sp):'🤖',
+   ttl=sp>0?c.title.slice(sp+1):c.title;
   return '<div class="db-card r-'+esc(c.role)+(DB_FOLDED.has(key)?' folded':'')+
-  '" data-fold="'+key+'"><h3 onclick="dbFold(\''+key+'\')"><span class="fold">▾</span>'+esc(c.title)+
+  '" data-fold="'+key+'"><h3 onclick="dbFold(\''+key+'\')"><span class="fold">▾</span>'+
+  '<span class="db-ava">'+esc(ava)+'</span>'+esc(ttl)+
   ' <span class="meta">'+esc(c.model||'')+' · '+esc(c.at||'')+'</span></h3>'+
   '<div class="db-body">'+dbMd(c.text)+(c.streaming?'<span class="db-cursor"></span>':'')+'</div>'+
   (raw?'<details><summary>机器可读裁决 JSON（程序校验用，一般不用看）</summary><pre>'+esc(raw)+'</pre></details>':'')+
