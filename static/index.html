@@ -686,7 +686,10 @@ function currentList(){ /* 当前页实际显示的信号（全选范围） */
 function scoreOf(s){const v=s.analysis&&s.analysis.score;
  return typeof v=='number'&&isFinite(v)?v:-1;}
 function updateBatchBar(){
- $('batch-bar').classList.toggle('on',!['settings','chart'].includes(VIEW));
+ $('batch-bar').classList.toggle('on',['overview','all','tg','kol','safextm'].includes(VIEW));
+ const sigBtns=['overview','all','tg','kol','safextm'].includes(VIEW);
+ $('infeasible-btn').style.display=sigBtns?'':'none';
+ $('clear-btn').style.display=sigBtns?'':'none';
  $('sel-count').textContent='已选 '+SELECTED.size+' 条';
  $('sel-del-btn').disabled=!SELECTED.size;
  $('sel-none-btn').disabled=!SELECTED.size;}
