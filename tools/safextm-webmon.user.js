@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SafeXTM 网页监控 -> 本地信号看板
 // @namespace    signal-app
-// @version      1.9
+// @version      2.0
 // @description  只监控钻石VIP群与禁言发单群：盯会话列表，新消息自动点开提取全文，送本地信号程序。交流群不碰。
 // @match        https://web.safextm.com/*
 // @grant        GM_xmlhttpRequest
@@ -252,15 +252,15 @@
     baselined.add(chat);
     await harvest(chat, 0, true);
   };
-  console.log('[webmon] 脚本 v1.6 已加载，诊断重发命令: webmonResend()');
+  console.log('[webmon] 诊断重发命令: webmonResend()');
 
   let timer = null;
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 800); })
     .observe(document.body, { subtree: true, childList: true, characterData: true });
   setInterval(scan, 4000);
-  setInterval(() => post('/heartbeat', { detail: '脚本v1.9 · 打开中: ' + (openChatTitle() || '无') }), 30000);
-  post('/heartbeat', { detail: '脚本v1.9 启动' });
-  console.log('[webmon] 脚本 v1.9 已启动');
+  setInterval(() => post('/heartbeat', { detail: '脚本v2.0 · 打开中: ' + (openChatTitle() || '无') }), 30000);
+  post('/heartbeat', { detail: '脚本v2.0 启动' });
+  console.log('[webmon] 脚本 v2.0 已启动');
   setTimeout(diag, 3000);
   let diagTries = 0;
   const diagTimer = setInterval(() => {
