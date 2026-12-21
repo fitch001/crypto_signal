@@ -748,7 +748,7 @@ form.settings label{color:#94a3b8}
     <!-- 设置 -->
     <section class="view" id="view-debate">
       <div class="db-composer-wrap">
-        <div class="db-composer-title">AI 分析<span>多级分析师 + 多空辩论 + 风险经理</span></div>
+        <div class="db-composer-title">AI 分析<span>主分析 + 独立复核 · 先答你的问题</span></div>
         <div class="db-composer">
           <textarea id="db-question" placeholder="随便问，格式不限。例如：BTC 短线能不能多？我刚 96500 进的多单要不要跑？或者贴一段别人的分析让我核验。系统自动识别币种并附实时数据。"
             onkeydown="if(event.key=='Enter'&&!event.shiftKey){event.preventDefault();dbStart();}"></textarea>
@@ -757,13 +757,13 @@ form.settings label{color:#94a3b8}
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg>
               <input id="db-coin" placeholder="币种 · 自动识别">
             </label>
-            <label class="db-chip" title="辩论轮数">
+            <label class="db-chip" title="独立复核">
               <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 20l1-5.2a8.4 8.4 0 1 1 17-3.3Z"/></svg>
-              <span>辩论</span>
-              <select id="db-rounds" onchange="dbEstimate()">
-              <option value="0">0 轮</option><option value="1" selected>1 轮</option>
-              <option value="2">2 轮</option><option value="3">3 轮</option>
-              <option value="4">4 轮</option><option value="5">5 轮</option></select>
+              <span>复核</span>
+              <select id="db-review" onchange="dbEstimate()">
+              <option value="auto" selected>自动</option>
+              <option value="always">总是</option>
+              <option value="never">从不</option></select>
             </label>
             <span class="db-est" id="db-est"></span>
             <button id="db-start" onclick="dbStart()" title="开始分析（Enter）">
@@ -824,13 +824,10 @@ form.settings label{color:#94a3b8}
         </div>
         <div class="hint">v4.16 起默认分析提示词升级为 V2 框架（评分/置信度/入场状态/强制否决），分析时自动附多周期指标、资金费率与 OI 数据。你已保存的旧提示词不会被自动覆盖，点「恢复默认提示词（V2）」换新后记得保存设置。</div>
       </div>
-      <div class="sec">AI 分析角色模型（留空 = 用上面主模型）</div>
-      <div class="hint">每个角色可单独配模型；接口地址/Key 留空则用主接口只换模型名。辩论复用多头/空头模型。</div>
+      <div class="sec">AI 分析模型（留空 = 用上面主模型）</div>
+      <div class="hint">主分析与独立复核可分别配模型；接口地址/Key 留空则用主接口只换模型名。建议复核用更强的模型。</div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn ghost small" onclick="dbPreset('all')">一键：全部用主模型</button>
-        <input id="db-strong" list="models" placeholder="强模型（风险经理+多空）" style="width:200px">
-        <input id="db-fast" list="models" placeholder="快模型（分析师）" style="width:200px">
-        <button class="btn ghost small" onclick="dbPreset('tier')">一键：智能分档</button>
       </div>
       <div id="db-role-rows"></div>
       <div class="sec">Windows 弹窗通知</div>
@@ -1285,8 +1282,7 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);
- if(c.debate_rounds!=null)$('db-rounds').value=String(c.debate_rounds);
- dbRoleRows(c.debate_roles);
+ dbRoleRows(c.debate_models);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
 function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
@@ -1295,7 +1291,7 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.llm_semantic_enabled=$('llm_semantic_enabled').value=='true';
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
  o.tg_debug_log=$('tg_debug_log').value=='true';
- o.debate_roles=dbCollectRoles();o.debate_rounds=+$('db-rounds').value;return o;}
+ o.debate_models=dbCollectRoles();return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
 async function tgSendCode(){await saveSettings();const r=await(await fetch('/api/tg/send_code',{method:'POST'})).json();
@@ -1978,7 +1974,7 @@ es.addEventListener('update',refresh);es.addEventListener('refresh',refresh);
 es.addEventListener('prices',onPrices);
 
 /* ===== AI 分析（辩论） ===== */
-const DB_ROLES=[['tech','技术分析师'],['fund','资金与微观结构'],['news','消息面'],['bull','多头研究员'],['bear','空头研究员'],['risk','风险经理']];
+const DB_ROLES=[['main','主分析'],['review','独立复核']];
 
 const DB_AVA={tech:'<svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>',
 fund:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg>',
@@ -1987,21 +1983,23 @@ bull:'<svg viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h
 bear:'<svg viewBox="0 0 24 24"><path d="m22 17-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/></svg>',
 risk:'<svg viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg>'};
 let DB_JOB=null,DB_TIMER=null;const DB_FOLDED=new Set();
-function dbEstimate(){const n=+$('db-rounds').value;
- $('db-est').textContent='预计 '+(6+2*n)+' 次模型调用'+(n==0?'（无辩论）':'')+'，无争议会自动早停';}
+function dbEstimate(){const m=$('db-review').value;
+ $('db-est').textContent=m=='always'?'预计 2 次模型调用（主分析+复核）'
+  :m=='never'?'预计 1 次模型调用（只主分析）'
+  :'预计 1–2 次模型调用（重要决定自动复核）';}
 async function dbStart(){const q=$('db-question').value.trim();
  if(!q){toast('先输入问题');return;}
  $('db-start').disabled=true;$('db-cards').innerHTML='';DB_FOLDED.clear();
  $('db-stage').textContent='启动中…';
  const r=await(await fetch('/api/debate',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({question:q,coin:$('db-coin').value.trim(),rounds:+$('db-rounds').value})})).json();
+  body:JSON.stringify({question:q,coin:$('db-coin').value.trim(),review_mode:$('db-review').value})})).json();
  if(!r.ok){$('db-stage').textContent='启动失败：'+(r.error||'');$('db-start').disabled=false;return;}
  DB_JOB=r.job.id;dbPoll();}
 async function dbPoll(){clearTimeout(DB_TIMER);
  const r=await(await fetch('/api/debate/'+DB_JOB)).json();
  if(!r.ok){$('db-stage').textContent=r.error||'任务丢失';$('db-start').disabled=false;return;}
  const j=r.job;dbRender(j);
- $('db-stage').textContent=(j.coin?j.coin+' · ':'')+(j.intent?j.intent+' · ':'')+j.stage+(j.error?' · '+j.error:'');
+ $('db-stage').textContent=(j.coin?j.coin+' · ':'')+j.stage+(j.error?' · '+j.error:'');
  if(j.status=='running'){DB_TIMER=setTimeout(dbPoll,600);}
  else{$('db-start').disabled=false;dbLoadHistory();}}
 function dbMd(t){let h=esc(t||'');
@@ -2020,53 +2018,64 @@ function dbMd(t){let h=esc(t||'');
  if(inUl)out+='</ul>';return out;}
 function dbJsonRaw(t){const m=(t||'').match(/```json([\s\S]*?)```/);
  return m?m[1].trim():'';}
-function dbVerdictHtml(v){if(!v)return'';
- const act={long:'🟢 做多',short:'🔴 做空',wait:'⏸ 观望',hold:'继续持有',move_sl:'移动止损',reduce:'减仓',exit:'离场',review_only:'观点评判',no_data:'无数据'}[v.action]||v.action||'';
- const bias={bullish:['偏多','bull'],bearish:['偏空','bear'],neutral:['无明显优势','']}[v.market_bias];
- const style={left:'左侧',right:'右侧',none:'无结构优势'}[v.trade_style];
- const setup={breakout:'突破',pullback:'回踩/抽高',reversal:'衰竭反转',range:'区间博弈'}[v.setup_type];
- const p=v.execution_plan||{},w=v.watch_scenario||{},pa=v.position_advice||{};
- const fmtT=t=>t?String(t).slice(5,16).replace('T',' '):null;
- let tiles=[['入场区',p.entry_zone],['止损',p.stop_loss],
-  ['TP1',p.tp1],['TP2',p.tp2],['TP3',p.tp3],
-  ['加权盈亏比',p.weighted_rr!=null?p.weighted_rr+' : 1':null],
-  ['防守止损',pa.defense_stop_loss],['目标区',pa.target_zone],
-  ['计划有效期至',fmtT(p.valid_until||w.valid_until)]]
-  .filter(r=>r[1]!=null&&r[1]!=='');
- const conf=v.confidence;
- const warn=((v.data_quality||{}).warnings||[]).join('；');
- let h='<div class="db-card db-verdict'+(DB_FOLDED.has('verdict')?' folded':'')+
-  '" data-fold="verdict"><h3 onclick="dbFold(\'verdict\')"><span class="fold">▾</span>'+
-  '<span class="db-ava">'+DB_AVA.risk+'</span>裁决摘要</h3><div class="db-vbody">';
- h+='<div class="db-hero"><div class="db-action">'+esc(act)+'</div>';
- if(bias)h+='<span class="db-pill '+bias[1]+'">市场偏向 · '+bias[0]+'</span>';
- if(style||setup)h+='<span class="db-pill">'+esc([style,setup].filter(Boolean).join(' · '))+'</span>';
- if(conf!=null)h+='<div class="db-conf"><div class="n">'+conf+'</div>'+
-  '<div class="t">置信度</div><div class="db-confbar"><i style="width:'+
-  Math.max(0,Math.min(100,conf))+'%"></i></div></div>';
- h+='</div>';
- if(tiles.length)h+='<div class="db-tiles">'+tiles.map(r=>
-  '<div class="db-tile"><div class="k">'+esc(r[0])+'</div><div class="v">'+
-  esc(r[1])+'</div></div>').join('')+'</div>';
- if(p.entry_trigger)h+='<div class="db-note"><div class="k">入场触发</div>'+
-  esc(p.entry_trigger)+'</div>';
- if(w.long_trigger||w.short_trigger){
-  h+='<div class="db-trig">';
-  if(w.long_trigger)h+='<div class="box long"><div class="bt">🟢 转多触发</div>'+
-   '<div class="bx">'+esc(w.long_trigger)+'</div></div>';
-  if(w.short_trigger)h+='<div class="box short"><div class="bt">🔴 转空触发</div>'+
-   '<div class="bx">'+esc(w.short_trigger)+'</div></div>';
-  h+='</div>';}
- const cancel=p.cancel_condition||w.cancel_condition;
- if(cancel)h+='<div class="db-note"><div class="k">取消条件</div>'+esc(cancel)+'</div>';
- if(v.invalidation)h+='<div class="db-note"><div class="k">失效条件</div>'+
-  esc(v.invalidation)+'</div>';
- if(warn)h+='<div class="db-note db-warn">⚠ '+esc(warn)+'</div>';
+function dbResultHtml(j){const v=j.result;const rv=j.review||{};
+ let h='';
+ if(j.stale_note)h+='<div class="db-note db-warn">⚠ '+esc(j.stale_note)+'</div>';
+ if(rv.status=='REJECT'||rv.status=='INCOMPLETE'||rv.status=='FORMAT_ERROR'){
+  h+='<div class="db-card db-verdict"><div class="db-vbody">'+
+   '<div class="db-action" style="font-size:20px">'+
+   (rv.status=='REJECT'?'复核否决了本次结果':'本次结果未通过校验')+'</div>'+
+   (rv.issues||[]).map(x=>'<div class="db-note">'+esc(x)+'</div>').join('')+
+   dbCalcHtml(j)+'</div></div>';return h;}
+ if(!v)return h;
+ const intentL={market:'行情',question:'单点问题',plan_review:'审单',
+  position:'持仓去留',new_plan:'新计划'}[v.intent]||v.intent;
+ h+='<div class="db-card db-verdict"><div class="db-vbody">';
+ h+='<div class="db-hero"><div class="db-action" style="font-size:24px">'+
+  esc(v.verdict)+'</div><span class="db-pill">'+esc(intentL)+'</span>'+
+  (rv.status?'<span class="db-pill '+(rv.status=='PASS'?'bull':'')+'">复核 '+
+   esc(rv.status)+'</span>':'')+
+  (j.snapshot?'<span class="db-pill">'+esc(j.snapshot.symbol)+' 现价 '+
+   esc(j.snapshot.price)+'</span>':'')+'</div>';
+ h+='<div class="db-body"><p style="font-size:15px">'+esc(v.answer)+'</p></div>';
+ if(v.scores&&v.scores.length){
+  h+='<div class="db-tiles">'+v.scores.map(sc=>
+   '<div class="db-tile"><div class="k">'+esc(sc.name)+'</div>'+
+   '<div class="v">'+(sc.value==null?'依据不足':sc.value+'<span style="font-size:12px;color:#7d8aa0"> /10</span>')+'</div>'+
+   '<div style="color:#94a3b8;font-size:12.5px;margin-top:4px;line-height:1.55">'+
+   esc(sc.why||'')+'</div></div>').join('')+'</div>';}
+ h+=dbCalcHtml(j);
+ const list=(title,arr)=>arr&&arr.length?
+  '<div class="db-note"><div class="k">'+title+'</div>'+
+  arr.map(x=>'<div>· '+esc(x)+'</div>').join('')+'</div>':'';
+ h+=list('关键事实',v.facts);
+ if(v.methods)h+='<div class="db-trig">'+
+  '<div class="box long"><div class="bt">提前挂单</div><div class="bx">'+
+  esc(v.methods.limit||'')+'</div></div>'+
+  '<div class="box short"><div class="bt">到价确认</div><div class="bx">'+
+  esc(v.methods.confirm||'')+'</div></div></div>'+
+  '<div class="db-note"><div class="k">偏好</div>'+esc(v.methods.preferred||'')+'</div>';
+ h+=list('主要风险',v.risks)+list('调整 / 下一步',v.changes);
+ if(rv.issues&&rv.issues.length)h+=list('复核意见',rv.issues);
+ if(v.evidence&&v.evidence.length)h+='<details><summary>查看依据</summary>'+
+  v.evidence.map(e=>'<div style="margin:4px 0">'+esc(e.ref||'')+' — '+
+  esc(e.note||'')+'</div>').join('')+'</details>';
  return h+'</div></div>';}
-function dbSteps(j){const steps=['数据快照','三位分析师','多空立论','辩论','风险裁决'];
+function dbCalcHtml(j){const c=j.calc;if(!c)return'';
+ const rr=x=>x==null?'—':x;
+ let h='<div class="db-note"><div class="k">程序核算（纯价差）</div>'+
+  '入场 '+esc(c.entry_range.join('–'))+' · 止损 '+esc(c.stop)+
+  ' · 目标 '+esc(c.target_near)+'–'+esc(c.target_far)+
+  ' · 按中值 '+esc(c.entry_ref)+' 风险 '+esc(c.risk_at_mid)+' 点'+
+  ' · 盈亏比近端 '+rr(c.rr_near)+' / 远端 '+rr(c.rr_far)+
+  '（区间下沿 '+rr(c.rr_near_at_low)+' · 上沿 '+rr(c.rr_near_at_high)+'）</div>';
+ if(c.errors&&c.errors.length)h+='<div class="db-note db-warn">⚠ '+
+  c.errors.map(esc).join('；')+'</div>';
+ return h;}
+function dbSteps(j){const steps=['提取核算','行情快照','主分析','独立复核','完成'];
  let cur=0;const st=j.stage||'';
- if(/分析师/.test(st))cur=1;else if(/立论/.test(st))cur=2;
- else if(/辩论|早停|跳过/.test(st))cur=3;else if(/裁决|校验/.test(st))cur=4;
+ if(/快照/.test(st))cur=1;else if(/主分析/.test(st))cur=2;
+ else if(/复核/.test(st))cur=3;else if(/完成|格式/.test(st))cur=4;
  if(j.status=='done')cur=5;
  $('db-steps').innerHTML=steps.map((x,i)=>
   '<span class="db-step '+(i<cur?'done':i==cur?'on':'')+'"><i></i>'+x+'</span>').join('');}
@@ -2080,24 +2089,15 @@ function dbFoldHist(el){const h=$('db-history');
  const hide=h.style.display!='none';h.style.display=hide?'none':'';
  el.querySelector('.fold').textContent=hide?'▸':'▾';}
 function dbRender(j){dbSteps(j);
- $('db-foldbar').style.display=j.cards.length?'flex':'none';
- $('db-cards').innerHTML=dbVerdictHtml(j.verdict)+
- j.cards.map((c,i)=>{const raw=dbJsonRaw(c.text);const key='c'+i;
-  const ttl=c.title.replace(/^\S+\s+/,'');
-  return '<div class="db-card r-'+esc(c.role)+(DB_FOLDED.has(key)?' folded':'')+
-  '" data-fold="'+key+'"><h3 onclick="dbFold(\''+key+'\')"><span class="fold">▾</span>'+
-  '<span class="db-ava">'+(DB_AVA[c.role]||DB_AVA.risk)+'</span>'+esc(ttl)+
-  ' <span class="meta">'+esc(c.model||'')+' · '+esc(c.at||'')+'</span></h3>'+
-  '<div class="db-body">'+dbMd(c.text)+(c.streaming?'<span class="db-cursor"></span>':'')+'</div>'+
-  (raw?'<details><summary>机器可读裁决 JSON（程序校验用，一般不用看）</summary><pre>'+esc(raw)+'</pre></details>':'')+
-  '</div>';}).join('');}
+ $('db-foldbar').style.display='none';
+ $('db-cards').innerHTML=dbResultHtml(j);}
 async function dbLoadHistory(){try{
  const r=await(await fetch('/api/debate-history')).json();
  $('db-history').innerHTML=(r.history||[]).map((h,i)=>{
-  const v=h.verdict||{};
+  const v=h.result||{};
   return '<div class="db-hist" onclick="dbShowHist('+i+')" style="padding:7px 0;border-bottom:1px solid var(--line)">'+
    esc((h.created_at||'').slice(5,16).replace('T',' '))+' · '+esc(h.coin||'无币种')+
-   ' · '+esc(v.action||h.intent||'')+(v.confidence!=null?' · 置信度 '+v.confidence:'')+
+   ' · '+esc(v.verdict||'')+
    '<br><span style="color:#8a94a6">'+esc((h.question||'').slice(0,80))+'</span></div>';}).join('')
   ||'<div class="hint">暂无记录</div>';
  window._dbHist=r.history||[];}catch(e){}}
@@ -2116,13 +2116,8 @@ function dbCollectRoles(){const o={};
  DB_ROLES.forEach(([k])=>{const m=$('dbr-'+k+'-model');if(!m)return;
   o[k]={model:m.value.trim(),base_url:$('dbr-'+k+'-url').value.trim(),api_key:$('dbr-'+k+'-key').value.trim()};});
  return o;}
-function dbPreset(kind){if(kind=='all'){DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value='';});
-  toast('已清空角色模型，全部用主模型，记得保存设置');return;}
- const strong=$('db-strong').value.trim(),fast=$('db-fast').value.trim();
- if(!strong||!fast){toast('先填强模型和快模型');return;}
- DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value=
-  ['risk','bull','bear'].includes(k)?strong:fast;});
- toast('已按智能分档填好，记得保存设置');}
+function dbPreset(kind){DB_ROLES.forEach(([k])=>{$('dbr-'+k+'-model').value='';});
+ toast('已清空 AI 分析模型，全部用主模型，记得保存设置');}
 (function(){var b=document.getElementById('back-top');
 function chk(){var y=window.scrollY||document.documentElement.scrollTop;
  var m=document.querySelector('main');if(m)y=Math.max(y,m.scrollTop);

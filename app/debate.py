@@ -1,9 +1,9 @@
-"""AI 分析页：多级分析师 + 多空辩论 + 风险经理（V2 日内超短线）。
+"""AI 分析页 V3：主分析 + 按需独立复核（用户 2026-12-21 改版）。
 
-流水线：意图预解析 -> 统一快照（分片注入）-> 三分析师并行 ->
-多空立论并行 -> 动态辩论 0..N 轮（[STATE] 早停）-> 风险经理裁决 ->
-后端确定性校验（JSON/单调性/减仓闭合/盈亏比重算）-> 现价二次校准。
-无币种/无行情走 D 类：跳过分析师与辩论，只跑风险经理。
+流程：保留原话 -> 提取原单参数 -> 程序确定性核算 -> 拉最新快照 ->
+主模型一次判断（快照分片多条消息传输，防单条超长限流）-> 程序校验 ->
+按风险决定是否独立复核一次（PASS/REVISE/REJECT）-> 返回前时效检查。
+旧 V2 多角色辩论已删除。
 """
 import asyncio
 import json
@@ -16,19 +16,13 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from . import binance, chart, config, indicators, llm, news
+from . import binance, chart, config, indicators, llm, news, parser
 from . import debate_prompts as P
 
 log = logging.getLogger("signal-app.debate")
 TZ = timezone(timedelta(hours=8))
 JOBS = {}
 HISTORY_PATH = os.path.join(config.DATA, "debate_history.json")
-ROLES = (
-    ("tech", "📐 技术分析师"), ("fund", "💰 资金与微观结构分析师"),
-    ("news", "📰 消息面分析师"), ("bull", "🐂 多头研究员"),
-    ("bear", "🐻 空头研究员"), ("risk", "🛡 最终风险经理"),
-)
-ROLE_LABEL = dict(ROLES)
 TIMEFRAMES = (("1h", "1H 背景"), ("15m", "15m 主方向"),
               ("5m", "5m 核心结构"), ("3m", "3m 形态层"),
               ("1m", "1m 脉冲层"))
@@ -38,6 +32,8 @@ KNOWN_COINS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ADA", "LINK",
                "OP", "INJ", "TIA", "SEI", "WIF", "BONK", "FLOKI", "SHIB")
 CN_COINS = {"比特币": "BTC", "以太坊": "ETH", "狗狗币": "DOGE",
             "瑞波": "XRP", "币安币": "BNB"}
+INTENTS = ("market", "question", "plan_review", "position", "new_plan")
+SCORE_NAMES = ("方向", "入场", "止损", "止盈", "风险收益", "执行时机")
 
 
 def _now():
@@ -61,56 +57,6 @@ def detect_coin(question, manual=""):
         if re.search(r"(?<![A-Z])" + code + r"(?![A-Z])", q.upper()):
             return code
     return ""
-
-
-def detect_intent(question):
-    """程序侧意图预解析：position/review/open，拿不准默认 open。"""
-    q = question or ""
-    if re.search(r"我(刚|已经|已|在|的).{0,12}(进|开|买|空|多|持仓|仓位)"
-                 r"|持仓|成本价?|均价|要不要(跑|平|止损|止盈|减仓|离场)"
-                 r"|该不该(跑|平|止损|离场)", q):
-        return "position"
-    if re.search(r"评判|核验|这个观点|这段分析|他说|老师说|带单|"
-                 r"分析对不对|靠谱吗|怎么看这", q) and len(q) > 60:
-        return "review"
-    return "open"
-
-
-INTENT_LABEL = {"open": "A 类 · 新开仓/短线方向与入场计划",
-                "position": "B 类 · 盘中即时持仓去留",
-                "review": "C 类 · 观点评判/盘面核验",
-                "no_data": "D 类 · 无实时数据"}
-
-
-def role_cfg(cfg, role):
-    """角色独立配置覆盖主接口；未配字段回退主配置。"""
-    out = dict(cfg)
-    rc = (cfg.get("debate_roles") or {}).get(role) or {}
-    if rc.get("model"):
-        out["llm_model"] = rc["model"]
-    if rc.get("base_url"):
-        out["llm_base_url"] = rc["base_url"]
-        out["llm_api_key"] = rc.get("api_key") or ""
-    elif rc.get("api_key"):
-        out["llm_api_key"] = rc["api_key"]
-    return out
-
-
-async def _call(cfg, role, system, user, on_delta=None):
-    """流式调用：on_delta(全文) 实时回调，前端轮询即可看到逐字输出。"""
-    rcfg = role_cfg(cfg, role)
-    if not llm.configured(rcfg):
-        raise RuntimeError(f"{ROLE_LABEL[role]} 未配置模型"
-                           "（设置页配主模型或角色模型）")
-    parts = []
-    async for delta in llm.chat_stream(rcfg, [
-            {"role": "system", "content": P.BASE + "\n\n" + system},
-            {"role": "user", "content": user}]):
-        parts.append(delta)
-        if on_delta:
-            on_delta("".join(parts))
-    return "".join(parts)
-
 
 def _fmt(x, digits=6):
     return indicators._fmt(x, digits)
@@ -356,15 +302,86 @@ def _quality(snap):
             + f"；缺失项：{miss}；快照现价 {_fmt(snap['price'])}")
 
 
-def _parse_state(text, key):
-    m = re.findall(r"\[STATE:[^\]]*" + key + r"=(true|false)", text or "")
-    if not m:
-        return None  # 解析失败：调用方按 true 处理（继续辩论）
-    return m[-1] == "true"
+
+def model_cfg(cfg, which):
+    """主分析/复核独立配置覆盖主接口；未配回退主配置。"""
+    out = dict(cfg)
+    rc = (cfg.get("debate_models") or {}).get(which) or {}
+    if rc.get("model"):
+        out["llm_model"] = rc["model"]
+    if rc.get("base_url"):
+        out["llm_base_url"] = rc["base_url"]
+        out["llm_api_key"] = rc.get("api_key") or ""
+    elif rc.get("api_key"):
+        out["llm_api_key"] = rc["api_key"]
+    return out
 
 
-def _strip_state(text):
-    return re.sub(r"\n?\[STATE:[^\]]*\]\s*$", "", text or "").rstrip()
+async def _call(cfg, which, system, user_parts):
+    """分片多条 user 消息传输（防单条超长限流），非流式收集全文。"""
+    rcfg = model_cfg(cfg, which)
+    if not llm.configured(rcfg):
+        raise RuntimeError("未配置模型（设置页配主模型或 AI 分析模型）")
+    msgs = [{"role": "system", "content": system}]
+    msgs += [{"role": "user", "content": p} for p in user_parts if p]
+    return await llm.complete(rcfg, msgs, timeout=180), rcfg.get("llm_model", "")
+
+
+def extract_plan(question):
+    """确定性提取原单参数；提取不到返回 None，不伪造。"""
+    q = question or ""
+    p = parser.parse(q)
+    entry = sorted(p.get("entry") or [])
+    if not entry:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:附近)?\s*(?:做多|做空|多|空)", q)
+        if m:
+            entry = [float(m.group(1))]
+    if entry:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:附近)?\s*[（(]?\s*±\s*(\d+(?:\.\d+)?)", q)
+        if m and abs(float(m.group(1)) - entry[0]) < 1e-9:
+            c, d = float(m.group(1)), float(m.group(2))
+            entry = [c - d, c + d]
+    if not p.get("direction") or not entry:
+        return None
+    tp = sorted(p.get("tp") or [])
+    filled = bool(re.search(r"已成交|已经成交|已进|持仓|成本价|均价|我刚.{0,8}(进|开|买)",
+                            question or ""))
+    return {"side": p["direction"], "entry": entry,
+            "stop": p.get("sl"),
+            "target_range": [tp[0], tp[-1]] if tp else None,
+            "filled": filled}
+
+
+def calc_plan(plan):
+    """区间盈亏比确定性核算；价格关系错误只报错不算比值。"""
+    if not plan or not plan.get("stop") or not plan.get("target_range"):
+        return None
+    side, stop = plan["side"], plan["stop"]
+    lo, hi = plan["entry"][0], plan["entry"][-1]
+    mid = (lo + hi) / 2
+    t_near, t_far = ((plan["target_range"][0], plan["target_range"][-1])
+                     if side == "long" else
+                     (plan["target_range"][-1], plan["target_range"][0]))
+
+    def rr(entry, target):
+        risk = entry - stop if side == "long" else stop - entry
+        reward = target - entry if side == "long" else entry - target
+        if risk <= 0 or reward <= 0:
+            return None
+        return round(reward / risk, 2)
+
+    errors = []
+    if side == "long" and stop >= lo:
+        errors.append("止损不低于入场区间下沿，价格关系错误")
+    if side == "short" and stop <= hi:
+        errors.append("止损不高于入场区间上沿，价格关系错误")
+    out = {"entry_ref": mid, "entry_range": [lo, hi], "stop": stop,
+           "target_near": t_near, "target_far": t_far,
+           "risk_at_mid": round(abs(mid - stop), 6),
+           "rr_near": rr(mid, t_near), "rr_far": rr(mid, t_far),
+           "rr_near_at_low": rr(lo, t_near), "rr_near_at_high": rr(hi, t_near),
+           "errors": errors}
+    return out
 
 
 def extract_json(text):
@@ -383,125 +400,52 @@ def extract_json(text):
     return None
 
 
-def validate_verdict(v, intent):
-    """确定性校验：返回错误列表（空=通过），并原地重算盈亏比/强制锁。"""
+def validate_result(v):
     errs = []
     if not isinstance(v, dict):
-        return ["JSON 不是对象"]
-    exp_intent = {"open": "open", "position": "position",
-                  "review": "review", "no_data": "no_data"}[intent]
-    if v.get("intent") != exp_intent:
-        errs.append(f"intent 应为 {exp_intent}，实际 {v.get('intent')}")
-    action = v.get("action")
-    allowed = {"open": ("long", "short", "wait"),
-               "position": ("hold", "move_sl", "reduce", "exit"),
-               "review": ("review_only",), "no_data": ("no_data",)}[intent]
-    if action not in allowed:
-        errs.append(f"action {action} 不在 {allowed} 内")
-    conf = v.get("confidence")
-    dq = v.get("data_quality") or {}
-    veto = dq.get("veto_triggered") or []
-    if intent == "open":
-        if veto and action != "wait":
-            errs.append("命中硬否决 veto_triggered 非空，action 必须 wait")
-        if isinstance(conf, (int, float)) and conf < 50 and action != "wait":
-            errs.append("confidence < 50，action 必须 wait")
-        plan = v.get("execution_plan") or {}
-        if action in ("long", "short"):
-            entry, sl = plan.get("entry_ref_price"), plan.get("stop_loss")
-            tps = [plan.get(f"tp{i}") for i in (1, 2, 3)]
-            pcts = [plan.get(f"tp{i}_reduce_pct") for i in (1, 2, 3)]
-            if not isinstance(entry, (int, float)) or \
-                    not isinstance(sl, (int, float)):
-                errs.append("entry_ref_price/stop_loss 必须为数字")
-            else:
-                seq = [sl, entry] + [t for t in tps if t is not None]
-                mono = all(a < b for a, b in zip(seq, seq[1:])) \
-                    if action == "long" else \
-                    all(a > b for a, b in zip(seq, seq[1:]))
-                if not mono:
-                    errs.append("点位单调性不成立（SL/Entry/TP 顺序错误）")
-                total_pct = sum(p for p, t in zip(pcts, tps)
-                                if t is not None and isinstance(p, (int, float)))
-                if abs(total_pct - 100) > 0.01:
-                    errs.append(f"非空 TP 减仓比例之和 {total_pct} != 100")
-                risk = abs(entry - sl)
-                if risk > 0:
-                    weighted = 0.0
-                    for i, (t, p) in enumerate(zip(tps, pcts), 1):
-                        if t is None:
-                            plan[f"rr_tp{i}"] = None
-                            continue
-                        rr = abs(t - entry) / risk
-                        plan[f"rr_tp{i}"] = round(rr, 2)
-                        if isinstance(p, (int, float)):
-                            weighted += rr * p / 100
-                    plan["weighted_rr"] = round(weighted, 2)
-                    if weighted < 1.5:
-                        v["action"] = "wait"
-                        dq.setdefault("veto_triggered", []).append("V2")
-                        dq.setdefault("warnings", []).append(
-                            f"后端重算加权盈亏比 {weighted:.2f} < 1.5，"
-                            "自动追加 V2 否决降为 wait")
-                        _clear_plan(plan)
-                        ws = v.setdefault("watch_scenario", {})
-                        ws["long_trigger"] = ws.get("long_trigger") or \
-                            "盈亏比不足，等待更优入场区后重新分析"
-            if not any(t is not None for t in tps):
-                errs.append("long/short 至少需要一个 TP")
+        return ["结果不是 JSON 对象"]
+    if v.get("intent") not in INTENTS:
+        errs.append(f"intent 非法：{v.get('intent')}")
+    for k in ("verdict", "answer"):
+        if not isinstance(v.get(k), str) or not v[k].strip():
+            errs.append(f"{k} 缺失")
+    for k, cap in (("facts", 3), ("risks", 3), ("changes", 2),
+                   ("evidence", 5)):
+        if not isinstance(v.get(k), list) or len(v[k]) > cap:
+            errs.append(f"{k} 应为不超过 {cap} 条的数组")
+    if v.get("intent") == "plan_review":
+        scores = v.get("scores") or []
+        if [s.get("name") for s in scores if isinstance(s, dict)] != \
+                list(SCORE_NAMES):
+            errs.append("scores 须为六项固定顺序")
+        for s in scores:
+            val = s.get("value") if isinstance(s, dict) else None
+            if val is not None and not (isinstance(val, int)
+                                        and 1 <= val <= 10):
+                errs.append("评分须为 1-10 整数或 null")
+                break
+        m = v.get("methods") or {}
+        if m.get("preferred") not in ("挂单", "确认", "都不建议", "暂不选择"):
+            errs.append("methods.preferred 非法")
+    else:
+        if v.get("scores") not in ([], None):
+            errs.append("非审单 scores 应为空")
+        if v.get("methods") is not None:
+            errs.append("非审单 methods 应为 null")
     return errs
 
 
-def _clear_plan(plan):
-    for k in list(plan):
-        if k not in ("chase_allowed", "recheck_required"):
-            plan[k] = None
-    plan["chase_allowed"] = False
-    plan["recheck_required"] = True
-
-
-async def _latest_price(coin, cfg):
-    try:
-        prices = await binance.fetch_prices([coin], cfg.get("proxy") or "")
-        return prices.get(coin)
-    except Exception:
-        return None
-
-
-async def recalibrate(v, snap, cfg):
-    """终审后现价二次校准：破止损/跑出入场区容差 -> wait。"""
-    if not v or v.get("action") not in ("long", "short"):
-        return v
-    latest = await _latest_price(snap["coin"], cfg)
-    if latest is None:
-        return v
-    plan = v.get("execution_plan") or {}
-    sl, entry = plan.get("stop_loss"), plan.get("entry_ref_price")
-    side = v["action"]
-    dq = v.setdefault("data_quality", {})
-    reason = None
-    if isinstance(sl, (int, float)) and (
-            (side == "long" and latest <= sl) or
-            (side == "short" and latest >= sl)):
-        reason = f"最新价 {_fmt(latest)} 已击穿止损 {_fmt(sl)}，计划到站失效"
-    elif isinstance(entry, (int, float)):
-        zone = str(plan.get("entry_zone") or "")
-        nums = [float(x) for x in re.findall(r"[\d.]+", zone)]
-        width = abs(nums[1] - nums[0]) if len(nums) >= 2 else 0
-        tol = max(0.5 * (snap.get("atr5") or 0), width * 0.5)
-        ran = (latest - entry) if side == "long" else (entry - latest)
-        if tol > 0 and ran > tol:
-            reason = (f"最新价 {_fmt(latest)} 已朝目标跑出入场区容差"
-                      f"（容差 {_fmt(tol)}），禁止追单转观望")
-    if reason:
-        v["action"] = "wait"
-        dq.setdefault("warnings", []).append(reason)
-        ws = v.setdefault("watch_scenario", {})
-        ws["downgraded_by_price_move"] = True
-        ws["long_trigger" if side == "long" else "short_trigger"] = \
-            "等待回踩/抽高重新进入合理入场区后重新分析"
-        _clear_plan(plan)
-    return v
+def need_review(result, plan, snap_ok, mode):
+    if mode == "always":
+        return True
+    if mode == "never" or not snap_ok:
+        return False
+    intent = result.get("intent")
+    if intent in ("plan_review", "position"):
+        return True
+    if intent == "new_plan" and result.get("facts"):
+        return True
+    return False
 
 
 def _save_history(job):
@@ -509,197 +453,173 @@ def _save_history(job):
         hist = []
         if os.path.exists(HISTORY_PATH):
             hist = json.load(open(HISTORY_PATH, encoding="utf-8"))
-        hist.insert(0, {k: job.get(k) for k in
-                        ("id", "question", "coin", "intent", "rounds",
-                         "created_at", "verdict", "cards", "error")})
-        hist = hist[:20]
-        tmp = HISTORY_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(hist, f, ensure_ascii=False)
-        os.replace(tmp, HISTORY_PATH)
+        hist = [h for h in hist if h.get("id") != job["id"]]
+        hist.insert(0, {k: job.get(k) for k in (
+            "id", "question", "coin", "created_at", "result", "review",
+            "calc", "plan", "snapshot", "stale_note")})
+        json.dump(hist[:20], open(HISTORY_PATH, "w", encoding="utf-8"),
+                  ensure_ascii=False)
     except Exception as e:
-        log.info("辩论历史保存失败：%s", e)
+        log.warning("debate history save failed: %s", e)
 
 
 def history():
     try:
-        return json.load(open(HISTORY_PATH, encoding="utf-8"))
+        if os.path.exists(HISTORY_PATH):
+            return json.load(open(HISTORY_PATH, encoding="utf-8"))
     except Exception:
-        return []
+        pass
+    return []
 
 
-def start(question, coin="", rounds=None):
+def start(question, coin="", review_mode="auto"):
     question = (question or "").strip()
     if not question:
-        return None, "先输入问题"
-    cfg = config.load()
-    if not llm.configured(cfg) and not any(
-            llm.configured(role_cfg(cfg, r)) for r, _ in ROLES):
-        return None, "大模型接口未配置，先去设置页配主模型"
-    if rounds is None:
-        rounds = cfg.get("debate_rounds", 1)
-    rounds = max(0, min(5, int(rounds)))
+        return None, "问题为空"
     job = {"id": uuid.uuid4().hex[:12], "question": question,
-           "coin": detect_coin(question, coin), "rounds": rounds,
-           "status": "running", "stage": "准备数据快照",
-           "created_at": _now().isoformat(timespec="seconds"),
-           "cards": [], "verdict": None, "error": ""}
+           "coin": detect_coin(question, coin), "status": "running",
+           "stage": "准备中", "result": None, "review": None,
+           "calc": None, "plan": None, "snapshot": None,
+           "stale_note": "", "error": "",
+           "created_at": _now().isoformat(timespec="seconds")}
     JOBS[job["id"]] = job
-    if len(JOBS) > 10:
-        for k in list(JOBS)[:-10]:
-            JOBS.pop(k, None)
-    asyncio.get_event_loop().create_task(_run(job, cfg))
-    return job, ""
+    asyncio.create_task(_run(job, config.load(),
+                             review_mode if review_mode in
+                             ("auto", "always", "never") else "auto"))
+    return job, None
 
 
-def _card(job, role, title, text, model=""):
-    card = {"role": role, "title": title, "text": text, "model": model,
-            "at": _now().strftime("%H:%M:%S")}
-    job["cards"].append(card)
-    return card
-
-
-async def _role(job, cfg, role, title, system, user):
-    model = role_cfg(cfg, role).get("llm_model", "")
-    card = _card(job, role, title, "", model)
-    card["streaming"] = True
-
-    def on_delta(full):
-        card["text"] = _strip_state(full)
-
+async def _snapshot_parts(job, cfg):
+    """拉快照并切成多片文本（核心行情/资金微观/消息面），分条传输。"""
+    coin = job["coin"]
+    if not coin:
+        return None, ["【行情快照】未识别到具体币种，无实时行情。"]
+    snap = await build_snapshot(coin, cfg)
+    if not snap:
+        return None, [f"【行情快照】{coin} 核心行情拉取失败，无可信实时数据。"]
+    now_ts = time.time()
+    core = [f"【行情快照·核心】标的 {snap['symbol']}（{snap['exchange']} 永续）"
+            f" 现价 {_fmt(snap['price'])} 采集 {snap['at']:%Y-%m-%d %H:%M:%S} UTC+8"
+            f" 缺失项：{'、'.join(snap['missing']) or '无'}"]
+    for iv, label in TIMEFRAMES:
+        candles = (snap["klines"].get(iv) or (None,))[0]
+        core.append(_tf_text(label, iv, candles, now_ts))
+    parts = ["\n".join(core)]
+    micro = snap.get("micro") or {}
+    if micro:
+        parts.append("【行情快照·资金与微观】\n" + "\n".join(
+            str(micro[k]) for k in ("funding", "oi", "cvd", "book",
+                                    "vol_atr") if micro.get(k)))
     try:
-        text = await _call(cfg, role, system, user, on_delta=on_delta)
-    except Exception as e:
-        text = f"[本角色调用失败：{e}]"
-        log.info("辩论角色 %s 失败：%s", role, e)
-    card["text"] = _strip_state(text)
-    card["streaming"] = False
-    return text
+        (news_text, _fresh, _fetched), fg_text = await asyncio.gather(
+            news.fetch_news(coin, cfg.get("proxy") or ""),
+            news.fear_greed(cfg.get("proxy") or ""))
+        parts.append("【行情快照·消息面 RSS】\n" +
+                     (fg_text + "\n" if fg_text else "") + news_text)
+    except Exception:
+        parts.append("【行情快照·消息面 RSS】抓取失败，消息面缺失")
+    job["snapshot"] = {"price": snap["price"], "exchange": snap["exchange"],
+                       "symbol": snap["symbol"],
+                       "at": snap["at"].isoformat(timespec="seconds"),
+                       "missing": snap["missing"]}
+    return snap, parts
 
 
-async def _run(job, cfg):
+async def _run(job, cfg, review_mode):
     try:
-        await _pipeline(job, cfg)
+        await _pipeline(job, cfg, review_mode)
         job["status"] = "done"
         job["stage"] = "完成"
     except Exception as e:
-        log.exception("辩论流水线失败")
+        log.exception("debate job failed")
         job["status"] = "error"
         job["error"] = str(e)[:300]
+        job["stage"] = "失败"
     _save_history(job)
 
 
-async def _pipeline(job, cfg):
-    q = job["question"]
-    coin = job["coin"]
-    snap = await build_snapshot(coin, cfg) if coin else None
-    if snap is None:
-        job["intent"] = "no_data"
-        job["stage"] = "无实时数据（D 类），风险经理直接裁决"
-        user = (f"[数据状态：未识别到具体币种或无实时市场数据]\n"
-                f"提问意图：{INTENT_LABEL['no_data']}\n用户提问：{q}")
-        text = await _role(job, cfg, "risk", ROLE_LABEL["risk"],
-                           P.RISK, user)
-        job["verdict"] = extract_json(text)
-        return
-    intent = detect_intent(q)
-    job["intent"] = intent
-    head = _head(snap, intent)
-    now_ts = snap["at"].timestamp()
-    # --- 三分析师并行（分片注入）---
-    job["stage"] = "三位分析师并行分析中"
-    tech_user = head + "\n" + "\n".join(
-        _tf_text(label, iv, snap["klines"].get(iv, (None,))[0], now_ts)
-        for iv, label in TIMEFRAMES) + f"\n用户提问：{q}"
-    if snap["degraded"]:
-        fund_user = (head + "\n资金费率/OI/CVD/盘口：[缺失]"
-                     "（降级交易所无微观数据）\n用户提问：" + q)
-    else:
-        m = snap["micro"]
-        fund_user = (head + f"\n{m['funding']}\n{m['oi']}\n{m['cvd']}\n"
-                     f"{m['book']}\n{m['vol_atr']}\n用户提问：{q}")
-    news_text, news_fresh, fetched = await news.fetch_news(
-        coin, cfg.get("proxy") or "")
-    fg = await news.fear_greed(cfg.get("proxy") or "")
-    news_user = (f"当前时间：{_now():%Y-%m-%d %H:%M:%S} UTC+8\n"
-                 f"RSS 抓取时间：{fetched:%Y-%m-%d %H:%M:%S} UTC+8"
-                 f"（新鲜度：{news_fresh}）\n恐贪指数：{fg}\n"
-                 f"RSS 新闻（两层过滤）：\n{news_text}\n用户提问：{q}")
-    tech, fund, news_r = await asyncio.gather(
-        _role(job, cfg, "tech", ROLE_LABEL["tech"], P.TECH, tech_user),
-        _role(job, cfg, "fund", ROLE_LABEL["fund"], P.FUND, fund_user),
-        _role(job, cfg, "news", ROLE_LABEL["news"], P.NEWS, news_user))
-    reports = (f"【技术分析师报告】\n{tech}\n\n【资金与微观结构分析师报告】"
-               f"\n{fund}\n\n【消息面分析师报告】\n{news_r}")
-    base_user = f"{head}\n{_quality(snap)}\n用户提问：{q}\n\n{reports}"
-    # --- 多空立论并行 ---
-    job["stage"] = "多空立论中"
-    bull, bear = await asyncio.gather(
-        _role(job, cfg, "bull", ROLE_LABEL["bull"] + " · 立论",
-              P.BULL, base_user),
-        _role(job, cfg, "bear", ROLE_LABEL["bear"] + " · 立论",
-              P.BEAR, base_user))
-    debate_log = []
-    rounds = job["rounds"]
-    bull_edge = _parse_state(bull, "has_edge")
-    bear_edge = _parse_state(bear, "has_edge")
-    if rounds == 0 or (bull_edge is False and bear_edge is False):
-        if rounds > 0:
-            job["stage"] = "双方均无优势，跳过辩论"
-    else:
-        for rnd in range(1, rounds + 1):
-            job["stage"] = f"辩论第 {rnd}/{rounds} 轮"
-            ctx = base_user + f"\n\n【多头立论】\n{bull}\n\n【空头立论】\n{bear}"
-            if debate_log:
-                ctx += "\n\n【此前辩论记录】\n" + "\n\n".join(debate_log)
-            if rnd == 1:
-                b_sys, s_sys = P.BULL_R1, P.BEAR_R1
-            else:
-                b_sys = P.BULL_RN.replace("{round-1}", str(rnd - 1)) \
-                    .replace("{round}", str(rnd))
-                s_sys = P.BEAR_RN.replace("{round-1}", str(rnd - 1)) \
-                    .replace("{round}", str(rnd))
-            b_txt, s_txt = await asyncio.gather(
-                _role(job, cfg, "bull",
-                      f"{ROLE_LABEL['bull']} · 第{rnd}轮反驳", b_sys, ctx),
-                _role(job, cfg, "bear",
-                      f"{ROLE_LABEL['bear']} · 第{rnd}轮反驳", s_sys, ctx))
-            debate_log.append(f"【第{rnd}轮多头反驳】\n{b_txt}")
-            debate_log.append(f"【第{rnd}轮空头反驳】\n{s_txt}")
-            b_new = _parse_state(b_txt, "new_evidence")
-            s_new = _parse_state(s_txt, "new_evidence")
-            if b_new is False and s_new is False:
-                job["stage"] = "双方无新反证，辩论早停"
-                break
-    # --- 风险经理裁决 + 校验重试 ---
-    job["stage"] = "风险经理裁决中"
-    risk_user = base_user + f"\n\n【多头立论】\n{bull}\n\n【空头立论】\n{bear}"
-    risk_user += ("\n\n【辩论记录】\n" + "\n\n".join(debate_log)
-                  if debate_log else "\n\n[无辩论轮次]")
-    text = await _role(job, cfg, "risk", ROLE_LABEL["risk"],
-                       P.RISK, risk_user)
-    verdict = extract_json(text)
-    errs = validate_verdict(verdict, intent) if verdict else ["未输出 JSON"]
+async def _pipeline(job, cfg, review_mode):
+    job["stage"] = "提取原单并核算"
+    job["plan"] = extract_plan(job["question"])
+    job["calc"] = calc_plan(job["plan"])
+    job["stage"] = "拉取最新行情快照"
+    snap, parts = await _snapshot_parts(job, cfg)
+    head = {"question": job["question"], "plan": job["plan"],
+            "calc": job["calc"]}
+    user_parts = ["【用户输入与程序核算】\n" +
+                  json.dumps(head, ensure_ascii=False)] + parts + [
+                  "以上为全部输入。现在按系统提示词只返回一个 JSON 对象。"]
+    job["stage"] = "主分析中"
+    text, model = await _call(cfg, "main", P.MAIN, user_parts)
+    job["model"] = model
+    result = extract_json(text)
+    errs = validate_result(result)
     if errs:
-        job["stage"] = "裁决 JSON 校验未过，重试一次"
-        retry_user = (risk_user + "\n\n【后端校验反馈】你上一次输出的 JSON "
-                      "有以下问题，请修正后重新完整输出（含正文与 JSON）："
-                      + "；".join(errs))
-        text = await _role(job, cfg, "risk",
-                           ROLE_LABEL["risk"] + " · 校验重试",
-                           P.RISK, retry_user)
-        verdict = extract_json(text)
-        errs = validate_verdict(verdict, intent) if verdict else ["未输出 JSON"]
-        if errs and verdict:
-            verdict.setdefault("data_quality", {}).setdefault(
-                "warnings", []).append(
-                "后端校验仍未通过：" + "；".join(errs)
-                + "；请以正文为准、谨慎参考")
-            if intent == "open" and verdict.get("action") in ("long", "short"):
-                verdict["action"] = "wait"
-                _clear_plan(verdict.setdefault("execution_plan", {}))
-    verdict = await recalibrate(verdict, snap, cfg)
-    job["verdict"] = verdict
-    job["snapshot"] = {"id": snap["id"], "price": snap["price"],
-                       "exchange": snap["exchange"],
-                       "missing": snap["missing"]}
+        job["result"] = None
+        job["review"] = {"status": "FORMAT_ERROR", "issues": errs}
+        job["stage"] = "主结果格式异常"
+        return
+    job["result"] = result
+    if need_review(result, job["plan"], bool(snap), review_mode):
+        job["stage"] = "独立复核中"
+        await _review(job, cfg, user_parts, result)
+    # 返回前时效检查：价格跨过入场/止损/目标则提示刷新
+    if snap and job["plan"] and job["result"]:
+        try:
+            latest = await _latest_price(job["coin"], cfg)
+            if latest:
+                p0 = snap["price"]
+                marks = [job["plan"]["entry"][0], job["plan"]["entry"][-1]]
+                if job["plan"].get("stop"):
+                    marks.append(job["plan"]["stop"])
+                if job["plan"].get("target_range"):
+                    marks += job["plan"]["target_range"]
+                crossed = [m for m in marks
+                           if (p0 - m) * (latest - m) < 0]
+                if crossed:
+                    job["stale_note"] = (
+                        f"生成期间现价已由 {_fmt(p0)} 变为 {_fmt(latest)}，"
+                        f"跨过关键价 {', '.join(_fmt(c) for c in crossed)}，"
+                        "时机判断可能已过期，请刷新重问")
+        except Exception:
+            pass
+
+
+async def _review(job, cfg, user_parts, draft):
+    parts = user_parts[:-1] + [
+        "【待审回答 draft】\n" + json.dumps(draft, ensure_ascii=False),
+        "以上为全部输入。现在按系统提示词只返回一个 JSON 对象。"]
+    try:
+        text, _ = await _call(cfg, "review", P.REVIEW, parts)
+        rv = extract_json(text)
+        if not isinstance(rv, dict) or rv.get("status") not in (
+                "PASS", "REVISE", "REJECT"):
+            raise ValueError("复核输出无法解析")
+    except Exception as e:
+        job["review"] = {"status": "INCOMPLETE",
+                         "issues": [f"本次复核未完成：{str(e)[:120]}"]}
+        job["result"] = None
+        return
+    job["review"] = {"status": rv["status"],
+                     "issues": (rv.get("issues") or [])[:3]}
+    if rv["status"] == "REJECT":
+        job["result"] = None
+    elif rv["status"] == "REVISE":
+        merged = dict(draft)
+        for k, v in (rv.get("replace") or {}).items():
+            if k in ("answer", "verdict", "scores", "facts", "methods",
+                     "risks", "changes", "evidence"):
+                merged[k] = v
+        if validate_result(merged):
+            job["review"] = {"status": "INCOMPLETE",
+                             "issues": ["复核修订后校验不合格，本次复核未完成"]}
+            job["result"] = None
+        else:
+            job["result"] = merged
+
+
+async def _latest_price(coin, cfg):
+    prices = await binance.fetch_prices_with_source(
+        [coin], cfg.get("proxy", ""), {})
+    price, _src = prices.get(coin, (None, None))
+    return price

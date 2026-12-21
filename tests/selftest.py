@@ -1,8 +1,17 @@
 """Self-test with mock data. Run: python tests/selftest.py"""
-import asyncio, json, os, sys, threading, time
+import asyncio, json, os, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import binance, chart, config, db, feed, indicators, kol, llm, logclean, notify, state, tg, tray
+
+# 自测隔离: 所有落盘路径指到临时目录, 不碰真实 data/
+# (否则 signals.db 残留会让第二次运行在重复插入断言上挂掉)
+_TMP_DATA = tempfile.mkdtemp(prefix="signal-app-selftest-")
+config.DATA = _TMP_DATA
+config.CFG_PATH = os.path.join(_TMP_DATA, "config.json")
+db.DB_PATH = os.path.join(_TMP_DATA, "signals.db")
+tg.SESSION = os.path.join(_TMP_DATA, "tg_session")
+tray.LOG_PATH = os.path.join(_TMP_DATA, "app.log")
 from app.parser import (candidate_reason, is_signal_candidate, parse,
                         parse_live_event)
 
@@ -1469,7 +1478,7 @@ assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "4.51", state.VERSION
+assert state.VERSION == "4.52", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -1951,7 +1960,6 @@ async def _web23():
     assert again is None, again
 asyncio.run(_web23())
 print("v4.23 webmon ingest ok")
-print("ALL SELFTESTS PASSED")
 
 
 # v4.31 市价单入场估算 + 后续补充修正
@@ -2008,3 +2016,5 @@ _script36 = open(os.path.join(os.path.dirname(os.path.dirname(
     encoding="utf-8").read()
 assert "parseMsgTime" in _script36 and "ts: parseMsgTime" in _script36
 print("v4.36 message time ok")
+
+print("ALL SELFTESTS PASSED")

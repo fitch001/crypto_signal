@@ -519,11 +519,11 @@ async def get_settings():
     # 提供「恢复默认提示词（V2）」一键换新；这里下发默认文本与
     # 当前是否已是默认，供前端提示。
     roles = {}
-    for role, rc in (cfg.get("debate_roles") or {}).items():
+    for role, rc in (cfg.get("debate_models") or {}).items():
         rc = dict(rc or {})
         rc["api_key"] = "********" if rc.get("api_key") else ""
         roles[role] = rc
-    cfg["debate_roles"] = roles
+    cfg["debate_models"] = roles
     cfg["default_llm_prompt"] = config.DEFAULT_PROMPT
     cfg["llm_prompt_is_default"] = \
         cfg.get("llm_prompt") == config.DEFAULT_PROMPT
@@ -534,9 +534,9 @@ async def get_settings():
 async def save_settings(request: Request):
     body = await request.json()
     body = {k: v for k, v in body.items() if v != "********"}
-    if isinstance(body.get("debate_roles"), dict):
-        old_roles = config.load().get("debate_roles") or {}
-        for role, rc in body["debate_roles"].items():
+    if isinstance(body.get("debate_models"), dict):
+        old_roles = config.load().get("debate_models") or {}
+        for role, rc in body["debate_models"].items():
             if isinstance(rc, dict) and rc.get("api_key") in ("", "********"):
                 rc["api_key"] = (old_roles.get(role) or {}).get("api_key", "")
     # 用户在设置页手动改了观潮 cookie -> 来源标记手动 (自动登录写回不走这里)
@@ -649,12 +649,12 @@ async def webmon_messages(request: Request):
     return {"ok": True, "inserted": inserted, "results": results}
 
 
-# ---- AI 分析页：多级分析师 + 多空辩论 + 风险经理 ----
+# ---- AI 分析页 V3：主分析 + 独立复核 ----
 @app.post("/api/debate")
 async def debate_start(request: Request):
     body = await request.json()
     job, err = debate.start(body.get("question", ""), body.get("coin", ""),
-                            body.get("rounds"))
+                            body.get("review_mode", "auto"))
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=400)
     return {"ok": True, "job": job}
