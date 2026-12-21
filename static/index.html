@@ -2049,14 +2049,17 @@ function dbResultHtml(j){const v=j.result;const rv=j.review||{};
   '<div class="db-note"><div class="k">'+title+'</div>'+
   arr.map(x=>'<div>· '+esc(x)+'</div>').join('')+'</div>':'';
  h+=list('关键事实',v.facts);
- if(v.methods)h+='<div class="db-trig">'+
-  '<div class="box long"><div class="bt">提前挂单</div><div class="bx">'+
+ if(v.methods){const pf=v.methods.preferred||'';
+  const tag=x=>pf==x?' <span class="db-pill bull" style="font-size:11px;padding:1px 8px">推荐</span>':'';
+  h+='<div class="db-trig">'+
+  '<div class="box long"><div class="bt">提前挂单'+tag('挂单')+'</div><div class="bx">'+
   esc(v.methods.limit||'')+'</div></div>'+
-  '<div class="box short"><div class="bt">到价确认</div><div class="bx">'+
-  esc(v.methods.confirm||'')+'</div></div></div>'+
-  '<div class="db-note"><div class="k">偏好</div>'+esc(v.methods.preferred||'')+'</div>';
+  '<div class="box short"><div class="bt">到价确认'+tag('确认')+'</div><div class="bx">'+
+  esc(v.methods.confirm||'')+'</div></div></div>';
+  if(pf=='都不建议'||pf=='暂不选择')h+='<div class="db-note db-warn">入场方式：'+esc(pf)+'</div>';}
  h+=list('主要风险',v.risks)+list('调整 / 下一步',v.changes);
- if(rv.issues&&rv.issues.length)h+=list('复核意见',rv.issues);
+ if(rv.issues&&rv.issues.length)h+='<details><summary>复核意见（'+rv.issues.length+' 条纠错记录）</summary>'+
+  rv.issues.map(x=>'<div style="margin:4px 0">· '+esc(x)+'</div>').join('')+'</details>';
  if(v.evidence&&v.evidence.length)h+='<details><summary>查看依据</summary>'+
   v.evidence.map(e=>'<div style="margin:4px 0">'+esc(e.ref||'')+' — '+
   esc(e.note||'')+'</div>').join('')+'</details>';

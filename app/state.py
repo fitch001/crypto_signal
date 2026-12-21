@@ -1,7 +1,7 @@
 """Runtime status + SSE broadcast + monitor pause switch + TG diagnostics."""
 import asyncio, time
 
-VERSION = "4.53"
+VERSION = "4.54"
 
 status = {
     "version": VERSION,
