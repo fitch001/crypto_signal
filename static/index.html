@@ -1114,6 +1114,7 @@ function renderOverview(){
   ['交流群 / 发单频道',(dg.group_chats??0)+' 个交流群（严格：只认官方单/结构单） / '+(dg.channel_chats??0)+' 个发单频道（放宽）'],
   ['交流群闲聊过滤',(dg.group_rejected??0)+' 条'],
   ['监听收到消息',(dg.received??0)+' 条'+(dg.last_msg_chat?'（最近：'+esc(dg.last_msg_chat)+' '+ago(dg.last_msg_at)+'）':'')],
+  ['最近信号延迟',dg.last_latency_s!=null?dg.last_latency_s+' 秒（'+esc(dg.last_latency_src||'')+'，消息发出→上板）':'—'],
   ['补抓扫描消息',(dg.catchup_seen??0)+' 条'],
   ['通过预筛 / 新入库',(dg.prefilter_pass??0)+' / '+(dg.inserted??0)+' 条'],
   ['实盘动态挂卡',(dg.live_attached??0)+' 条已挂原开仓卡 / '+(dg.live_orphan??0)+' 条暂无原卡待认领'],

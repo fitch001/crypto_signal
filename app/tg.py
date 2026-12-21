@@ -27,8 +27,8 @@ _kinds = {}     # raw chat id -> "group" 交流群 / "channel" 发单频道
 _catchup_lock = asyncio.Lock()
 _handler_registered = False
 # AI 语义识别：异步处理不阻塞监听；并发限流 3；同消息去重不重复调用。
-RECOGNIZE_TIMEOUT = 15        # 秒，超时按无效丢弃记日志
-_recognize_sem = asyncio.Semaphore(3)
+RECOGNIZE_TIMEOUT = 10        # 秒，超时按无效丢弃记日志
+_recognize_sem = asyncio.Semaphore(10)  # 并发识别，防排队延迟
 _seen = {}                    # sig id -> ts，已送识别/已入库（防重复调用）
 
 
@@ -298,6 +298,13 @@ async def _finish(sig, cfg, diag_out=None):
                 "已入库上板" if age_h <= 12 else
                 f"已入库但消息已超12小时（{age_h:.1f}小时前），不上板")
         state.diag_inc("inserted")
+        _lat = time.time() - sig["signal_time"]
+        if 0 <= _lat < 3600:
+            state.diag(last_latency_s=round(_lat, 1),
+                       last_latency_src=sig["source_name"])
+            if _lat > 30:
+                log.warning("信号延迟 %.0f 秒 [%s] %s", _lat,
+                            sig["source_name"], sig.get("coin"))
         state.mark_signal(sig.get("source") if sig.get("source") in state.status else "tg")
         if _on_new:
             await _on_new(sig["id"])
