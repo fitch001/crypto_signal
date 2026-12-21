@@ -2039,11 +2039,15 @@ function dbResultHtml(j){const v=j.result;const rv=j.review||{};
    esc(j.snapshot.price)+'</span>':'')+'</div>';
  h+='<div class="db-body"><p style="font-size:15px">'+esc(v.answer)+'</p></div>';
  if(v.scores&&v.scores.length){
-  h+='<div class="db-tiles">'+v.scores.map(sc=>
-   '<div class="db-tile"><div class="k">'+esc(sc.name)+'</div>'+
-   '<div class="v">'+(sc.value==null?'依据不足':sc.value+'<span style="font-size:12px;color:#7d8aa0"> /10</span>')+'</div>'+
-   '<div style="color:#94a3b8;font-size:12.5px;margin-top:4px;line-height:1.55">'+
-   esc(sc.why||'')+'</div></div>').join('')+'</div>';}
+  h+='<div class="db-tiles">'+v.scores.map(sc=>{
+   const val=sc.value, pct=val==null?0:val*10;
+   const col=val==null?'#475569':val>=7?'#22c55e':val>=5?'#f59e0b':'#ef4444';
+   return '<div class="db-tile"><div class="k">'+esc(sc.name)+
+   (val==null?' · 依据不足':'')+'</div>'+
+   '<div style="height:10px;border-radius:99px;background:rgba(255,255,255,.08);margin:8px 0 6px;overflow:hidden">'+
+   '<div style="height:100%;width:'+pct+'%;border-radius:99px;background:linear-gradient(90deg,'+col+'88,'+col+')"></div></div>'+
+   '<div style="color:#94a3b8;font-size:12.5px;line-height:1.55">'+
+   esc(sc.why||'')+'</div></div>';}).join('')+'</div>';}
  h+=dbCalcHtml(j);
  const list=(title,arr)=>arr&&arr.length?
   '<div class="db-note"><div class="k">'+title+'</div>'+
