@@ -1453,8 +1453,10 @@ function macdValues(closes){
  return{dif,dea,hist};}
 /* INDICATORS-END */
 function fmtPrice(v){if(v==null||!isFinite(v))return'—';
- /* 有多少位显示多少位：最多 8 位小数，去尾零 */
- return v.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');}
+ /* 小数位按价格量级分档（交易所惯例） */
+ const a=Math.abs(v);
+ const d=a>=10000?1:a>=1000?2:a>=100?3:a>=1?4:a>=0.1?5:a>=0.01?6:8;
+ return v.toFixed(d);}
 function chartCoins(){ /* 前两项固定 BTC/ETH，其后看板币种去重（带价格来源） */
  const board=new Map();
  SIGNALS.forEach(s=>{if(s.coin&&!board.has(s.coin))board.set(s.coin,s.price_source||'币安');});
