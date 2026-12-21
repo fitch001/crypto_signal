@@ -2021,7 +2021,7 @@ function dbJsonRaw(t){const m=(t||'').match(/```json([\s\S]*?)```/);
 function dbResultHtml(j){const v=j.result;const rv=j.review||{};
  let h='';
  if(j.stale_note)h+='<div class="db-note db-warn">⚠ '+esc(j.stale_note)+'</div>';
- if(rv.status=='REJECT'||rv.status=='INCOMPLETE'||rv.status=='FORMAT_ERROR'){
+ if(rv.status=='REJECT'||rv.status=='FORMAT_ERROR'||(rv.status=='INCOMPLETE'&&!v)){
   h+='<div class="db-card db-verdict"><div class="db-vbody">'+
    '<div class="db-action" style="font-size:20px">'+
    (rv.status=='REJECT'?'复核否决了本次结果':'本次结果未通过校验')+'</div>'+

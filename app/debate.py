@@ -553,6 +553,8 @@ async def _pipeline(job, cfg, review_mode):
     text, model = await _call(cfg, "main", P.MAIN, user_parts)
     job["model"] = model
     result = extract_json(text)
+    if isinstance(result, dict):
+        result = _sanitize(result)
     errs = validate_result(result)
     if errs:
         job["result"] = None
@@ -585,6 +587,31 @@ async def _pipeline(job, cfg, review_mode):
             pass
 
 
+def _sanitize(v):
+    """规整模型输出的小毛病：条数截断、评分顺序对齐、类型兜底。"""
+    v = dict(v)
+    for k, cap in (("facts", 3), ("risks", 3), ("changes", 2),
+                   ("evidence", 5)):
+        if isinstance(v.get(k), list):
+            v[k] = v[k][:cap]
+    if v.get("intent") == "plan_review" and isinstance(v.get("scores"), list):
+        by_name = {s.get("name"): s for s in v["scores"]
+                   if isinstance(s, dict)}
+        fixed = []
+        for name in SCORE_NAMES:
+            s = by_name.get(name) or {"name": name, "value": None,
+                                      "why": "依据不足"}
+            val = s.get("value")
+            if isinstance(val, float) and val == int(val):
+                val = int(val)
+            if not (isinstance(val, int) and 1 <= val <= 10):
+                val = None
+            fixed.append({"name": name, "value": val,
+                          "why": str(s.get("why") or "")})
+        v["scores"] = fixed
+    return v
+
+
 async def _review(job, cfg, user_parts, draft):
     parts = user_parts[:-1] + [
         "【待审回答 draft】\n" + json.dumps(draft, ensure_ascii=False),
@@ -597,8 +624,9 @@ async def _review(job, cfg, user_parts, draft):
             raise ValueError("复核输出无法解析")
     except Exception as e:
         job["review"] = {"status": "INCOMPLETE",
-                         "issues": [f"本次复核未完成：{str(e)[:120]}"]}
-        job["result"] = None
+                         "issues": [f"本次复核未完成：{str(e)[:120]}，"
+                                    "已保留主分析原结果"]}
+        job["result"] = draft
         return
     job["review"] = {"status": rv["status"],
                      "issues": (rv.get("issues") or [])[:3]}
@@ -610,10 +638,15 @@ async def _review(job, cfg, user_parts, draft):
             if k in ("answer", "verdict", "scores", "facts", "methods",
                      "risks", "changes", "evidence"):
                 merged[k] = v
-        if validate_result(merged):
+        merged = _sanitize(merged)
+        errs = validate_result(merged)
+        if errs:
+            # 修订不合格不清空：保留主分析原结果并标注
             job["review"] = {"status": "INCOMPLETE",
-                             "issues": ["复核修订后校验不合格，本次复核未完成"]}
-            job["result"] = None
+                             "issues": ["复核修订未通过校验（" +
+                                        "；".join(errs[:2]) +
+                                        "），已保留主分析原结果"]}
+            job["result"] = draft
         else:
             job["result"] = merged
 
