@@ -1453,9 +1453,8 @@ function macdValues(closes){
  return{dif,dea,hist};}
 /* INDICATORS-END */
 function fmtPrice(v){if(v==null||!isFinite(v))return'—';
- const a=Math.abs(v);
- if(a>=1000)return v.toFixed(1);if(a>=10)return v.toFixed(2);
- if(a>=0.1)return v.toFixed(4);return v.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');}
+ /* 有多少位显示多少位：最多 8 位小数，去尾零 */
+ return v.toFixed(8).replace(/0+$/,'').replace(/\.$/,'');}
 function chartCoins(){ /* 前两项固定 BTC/ETH，其后看板币种去重（带价格来源） */
  const board=new Map();
  SIGNALS.forEach(s=>{if(s.coin&&!board.has(s.coin))board.set(s.coin,s.price_source||'币安');});
@@ -1572,12 +1571,14 @@ function ensureChart(){
   kineticScroll:{touch:true,mouse:true},
   crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
  const cs=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#2ebd85',downColor:'#f6465d',
-  wickUpColor:'#2ebd85',wickDownColor:'#f6465d',borderVisible:false});
+  wickUpColor:'#2ebd85',wickDownColor:'#f6465d',borderVisible:false,
+  priceFormat:{type:'custom',formatter:fmtPrice,minMove:0.00000001}});
  const vol=chart.addSeries(LightweightCharts.HistogramSeries,{priceScaleId:'vol',
   priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
  vol.priceScale().applyOptions({scaleMargins:{top:0.84,bottom:0}});
  const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
-  crosshairMarkerVisible:false};
+  crosshairMarkerVisible:false,
+  priceFormat:{type:'custom',formatter:fmtPrice,minMove:0.00000001}};
  const atr=[chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.75)'}),
   chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'rgba(120,160,255,.45)',
    lineStyle:LightweightCharts.LineStyle.Dashed}),
@@ -1706,7 +1707,8 @@ function ensureMacdChart(){
  const hist=chart.addSeries(LightweightCharts.HistogramSeries,{priceLineVisible:false,
   lastValueVisible:false});
  const lineOpt={lineWidth:1,priceLineVisible:false,lastValueVisible:false,
-  crosshairMarkerVisible:false};
+  crosshairMarkerVisible:false,
+  priceFormat:{type:'custom',formatter:fmtPrice,minMove:0.00000001}};
  const dif=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#4da3ff'});
  const dea=chart.addSeries(LightweightCharts.LineSeries,{...lineOpt,color:'#f0b90b'});
  dif.createPriceLine({price:0,color:'rgba(147,164,184,.5)',lineWidth:1,
