@@ -1644,11 +1644,14 @@ function ensureRsiChart(){
  initYZoom(box,()=>CHART.rsiSeries.rsi);
  return true;}
 function syncCrosshair(param,fromMain){
+ if(CHART._crossSyncing)return; /* 防主副图互相拽十字线回环乱跳 */
  const target=fromMain?CHART.rsiChart:CHART.chart;
  const series=fromMain?CHART.rsiSeries.rsi:CHART.series.cs;
  if(!target||!series)return;
  if(!param||!param.time||!param.point){
+  CHART._crossSyncing=true;
   try{target.clearCrosshairPosition();}catch(e){}
+  CHART._crossSyncing=false;
   return;}
  const ind=CHART._ind,cd=CHART.candles;
  let price=null;
@@ -1659,7 +1662,9 @@ function syncCrosshair(param,fromMain){
   const c=cd.find(c=>c.time==param.time);
   if(c)price=c.close;}
  if(price==null||!isFinite(price))return;
- try{target.setCrosshairPosition(price,param.time,series);}catch(e){}}
+ CHART._crossSyncing=true;
+ try{target.setCrosshairPosition(price,param.time,series);}catch(e){}
+ CHART._crossSyncing=false;}
 function syncRsiRange(){
  if(!CHART.chart||!CHART.rsiChart)return;
  const range=CHART.chart.timeScale().getVisibleLogicalRange();
