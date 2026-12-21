@@ -1615,6 +1615,11 @@ function ensureChart(){
   CHART._syncing=false;});
  chart.subscribeCrosshairMove(param=>syncCrosshair(param,true));
  applyStudyVisibility();
+ box.addEventListener('mouseenter',()=>{
+  try{CHART.series.cs.priceScale().setAutoScale(false);}catch(e){}});
+ box.addEventListener('mouseleave',()=>{
+  CHART._crossKey=null;
+  try{CHART.series.cs.priceScale().setAutoScale(true);}catch(e){}});
  box.addEventListener('dblclick',()=>chartBackToLatest());
  initFreeDrag(box,()=>CHART.chart,()=>CHART.series.cs);
  initYZoom(box,()=>CHART.series.cs);
@@ -1673,6 +1678,9 @@ function syncCrosshair(param,fromMain){
   const c=cd.find(c=>c.time==param.time);
   if(c)price=c.close;}
  if(price==null||!isFinite(price))return;
+ const key=(fromMain?'m':'r')+param.time;
+ if(CHART._crossKey==key)return;
+ CHART._crossKey=key;
  CHART._crossSyncing=true;
  try{target.setCrosshairPosition(price,param.time,series);}catch(e){}
  CHART._crossSyncing=false;}
