@@ -1453,10 +1453,18 @@ function macdValues(closes){
  return{dif,dea,hist};}
 /* INDICATORS-END */
 function fmtPrice(v){if(v==null||!isFinite(v))return'—';
- /* 小数位按价格量级分档（交易所惯例） */
- const a=Math.abs(v);
- const d=a>=10000?1:a>=1000?2:a>=100?3:a>=1?4:a>=0.1?5:a>=0.01?6:8;
+ /* 小数位 = 该币 K 线价格的真实小数位（交易所 tick），
+    loadChart 时从数据推导存 CHART.decimals */
+ const d=(typeof CHART!=='undefined'&&CHART.decimals!=null)
+  ?CHART.decimals:2;
  return v.toFixed(d);}
+function deriveDecimals(candles){
+ let d=0;
+ for(const c of candles.slice(-100))
+  for(const k of ['open','high','low','close']){
+   const s=String(c[k]);const i=s.indexOf('.');
+   if(i>=0)d=Math.max(d,Math.min(8,s.length-i-1));}
+ return d;}
 function chartCoins(){ /* 前两项固定 BTC/ETH，其后看板币种去重（带价格来源） */
  const board=new Map();
  SIGNALS.forEach(s=>{if(s.coin&&!board.has(s.coin))board.set(s.coin,s.price_source||'币安');});
@@ -1882,6 +1890,7 @@ async function loadChart(silent){
   const keepRange=silent&&CHART.chart?
    CHART.chart.timeScale().getVisibleLogicalRange():null;
   CHART.candles=d.candles;CHART.symbol=d.symbol||'';
+  CHART.decimals=deriveDecimals(d.candles);
   let fallbackHint='';
   if(d.source&&d.source!=CHART.source){CHART.source=d.source;$('chart-source').value=d.source;
    fallbackHint='指定交易所 K 线没拉到，已自动换'+esc(d.source)+'显示';}
