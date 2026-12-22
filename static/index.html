@@ -1666,7 +1666,12 @@ const DRAW_TOOLS=[
  ['horizontal-line','─','水平线'],['horizontal-ray','⊢','水平射线'],
  ['vertical-line','│','垂直线'],['rectangle','▭','矩形'],
  ['parallel-channel','⫽','平行通道'],['fib-retracement','≋','斐波那契回撤'],
- ['arrow','➔','箭头'],['text','T','文字'],['price-range','↕','价格区间测量']];
+ ['arrow','➔','箭头'],['text','T','文字'],['price-range','↕','价格区间测量'],
+ ['extended-line','⤢','延长线(双向)'],['cross-line','✛','十字线'],
+ ['brush','✎','画笔'],['polyline','⌁','折线'],['circle','○','圆'],
+ ['ellipse','⬭','椭圆'],['triangle','△','三角形'],
+ ['long-position','↥','多头仓位框'],['short-position','↧','空头仓位框'],
+ ['price-note','⚑','价格标注'],['anchored-vwap','∿','锚定VWAP']];
 function drawKey(){return 'drawings:'+(CHART.coin||'BTC');}
 function initDrawings(){
  if(CHART.drawings||typeof LightweightChartsDrawing=='undefined')return;
@@ -1680,7 +1685,11 @@ function initDrawings(){
   formatPercent:(v,digits)=>Number(v).toFixed(digits!=null?digits:2)+'%',
   formatVolume:v=>String(Math.round(v))});}catch(e){}
  const saveDraw=()=>{try{localStorage.setItem(drawKey(),
-  CHART.drawings.exportJSON());}catch(e){}};
+  CHART.drawings.exportJSON());}catch(e){}
+  if(!CHART._drawUndoing){CHART._undoStack=CHART._undoStack||[];
+   CHART._undoStack.push(CHART.drawings.exportJSON());
+   if(CHART._undoStack.length>50)CHART._undoStack.shift();
+   CHART._redoStack=[];}};
  ['change','add','update','remove'].forEach(ev=>CHART.drawings.on(ev,saveDraw));
  CHART.drawings.on('tool',kind=>{CHART.drawTool=kind;renderDrawBar();});
  CHART.drawings.on('selection',()=>renderDrawStyle());
@@ -1714,6 +1723,8 @@ function renderDrawBar(){
    (CHART.drawTool==k?'on':'')+'" onclick="setDrawTool(\''+k+'\')">'+
    icon+'</button>').join('')+
   '<div class="sep"></div>'+
+  '<button title="撤销" onclick="drawUndo()">↩</button>'+
+  '<button title="重做" onclick="drawRedo()">↪</button>'+
   '<button title="删除选中 (Delete)" onclick="drawDelete()">🗑</button>'+
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
 function toggleDrawBar(){
@@ -1747,10 +1758,38 @@ function renderDrawStyle(){
   [['solid','实线'],['dashed','虚线'],['dotted','点线']].map(([v,l])=>
    '<button class="'+(st.lineStyle==v?'on':'')+
    '" onclick="applyDrawStyle({lineStyle:\''+v+'\'})">'+l+'</button>').join('')+
+  (st.fillBackground!=null?'<button class="'+(st.fillBackground?'on':'')+
+   '" onclick="applyDrawStyle({fillBackground:'+(!st.fillBackground)+'})">填充</button>':'')+
+  (st.levels?'<button onclick="toggleFibExt()">扩展位</button>':'')+
+  '<button title="克隆一份" onclick="drawClone()">⧉</button>'+
   '<button title="删除" onclick="drawDelete();renderDrawStyle()">🗑</button>';}
+function toggleFibExt(){
+ const d=selDrawing();if(!d||!d.style.levels)return;
+ const levels=d.style.levels.map(l=>l.coeff>1?{...l,visible:!l.visible}:l);
+ CHART.drawings.update({...d,style:{...d.style,levels}});}
+function drawClone(){
+ const d=selDrawing();if(!d)return;
+ const pts=d.points.map(p=>({time:p.time,price:p.price*1.002}));
+ const {id,...rest}=d;
+ CHART.drawings.add({...rest,points:pts});}
 function drawDelete(){
  if(!CHART.drawings)return;
  (CHART.drawings.selection()||[]).forEach(id=>CHART.drawings.remove(id));}
+function drawUndo(){
+ const s=CHART._undoStack||[];if(s.length<2)return;
+ CHART._redoStack=CHART._redoStack||[];
+ CHART._redoStack.push(s.pop());
+ CHART._drawUndoing=true;
+ try{CHART.drawings.importJSON(s[s.length-1]);
+  localStorage.setItem(drawKey(),s[s.length-1]);}catch(e){}
+ CHART._drawUndoing=false;renderDrawStyle();}
+function drawRedo(){
+ const s=CHART._redoStack||[];if(!s.length)return;
+ const snap=s.pop();CHART._undoStack.push(snap);
+ CHART._drawUndoing=true;
+ try{CHART.drawings.importJSON(snap);
+  localStorage.setItem(drawKey(),snap);}catch(e){}
+ CHART._drawUndoing=false;renderDrawStyle();}
 function drawClear(){
  if(!CHART.drawings)return;
  if(confirm('清空 '+(CHART.coin||'')+' 的全部画线？'))CHART.drawings.clear();}
