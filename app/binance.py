@@ -297,8 +297,7 @@ def evaluate(sig, price, now=None):
 
     限价单现价触及入场价/区间边缘=已入场 (做多 price<=区间上沿,
     做空 price>=区间下沿); 市价单 (无入场价) 默认已入场; 入场后
-    触及第一止盈=已止盈、触及止损=已止损。价格跳空越过入场直达
-    止盈/止损区同样按终态记。无核验价且从未判定过=状态未知;
+    触及第一止盈=已止盈、触及止损=已止损。未入场过不进终态：价格在止盈上方但没触及入场=未入场。无核验价且从未判定过=状态未知;
     已有状态时无价不回退。"""
     import time as _time
     now = now or _time.time()
@@ -314,21 +313,26 @@ def evaluate(sig, price, now=None):
     direction, sl, tp = sig.get("direction"), sig.get("sl"), \
         [t for t in (sig.get("tp") or []) if t]
     cand = "状态未知"
+    entered_before = state_rank(prev) >= 2
     if direction == "long":
-        if sl and price <= sl:
+        touched = not entry or sig.get("entry_estimated") or \
+            price <= max(entry)
+        if entered_before and sl and price <= sl:
             cand = "已止损"
-        elif tp and price >= min(tp):
+        elif entered_before and tp and price >= min(tp):
             cand = "已止盈"
-        elif not entry or sig.get("entry_estimated") or price <= max(entry):
+        elif touched:
             cand = "已入场"
         else:
             cand = "未入场"
     elif direction == "short":
-        if sl and price >= sl:
+        touched = not entry or sig.get("entry_estimated") or \
+            price >= min(entry)
+        if entered_before and sl and price >= sl:
             cand = "已止损"
-        elif tp and price <= max(tp):
+        elif entered_before and tp and price <= max(tp):
             cand = "已止盈"
-        elif not entry or sig.get("entry_estimated") or price >= min(entry):
+        elif touched:
             cand = "已入场"
         else:
             cand = "未入场"
