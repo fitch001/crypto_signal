@@ -264,12 +264,12 @@ table.kv td:first-child{color:var(--muted);width:170px}
  overflow:hidden;position:relative;box-shadow:var(--shadow);
  height:calc(100vh - 238px);min-height:520px;display:flex;flex-direction:column}
 #chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:grab}
-#chart-area{display:flex;gap:8px;align-items:stretch}
+#chart-area{display:flex;gap:8px;align-items:stretch;position:relative;z-index:30}
 #chart-area #chart-wrap{flex:1;min-width:0}
 #draw-bar{flex:0 0 auto;align-self:flex-start;display:flex;
  flex-direction:column;gap:4px;background:rgba(2,6,23,.78);
  border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:6px;
- backdrop-filter:blur(10px)}
+}
 #draw-bar button{width:42px;height:42px;border-radius:9px;border:1px solid transparent;
  background:transparent;color:#e2e8f0;font-size:19px;font-weight:600;cursor:pointer;
  display:flex;align-items:center;justify-content:center}
@@ -303,16 +303,16 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #draw-style .pop button.opt:hover{background:rgba(255,255,255,.09)}
 #draw-style .pop button.opt.on{color:#2962ff}
 #draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
-#draw-bar{position:relative}
+#draw-bar{position:relative;z-index:40}
 #draw-bar .grp{position:relative}
 #draw-bar .grp>button{width:42px}
 #draw-bar .grp .arr{position:absolute;right:1px;bottom:1px;font-size:7px;
  color:#787b86;pointer-events:none}
-#draw-bar .fly,.fly{position:fixed;z-index:999;
+#draw-bar .fly,.fly{position:absolute;left:calc(100% + 8px);top:0;z-index:999;
  background:#1e222d;border:1px solid rgba(255,255,255,.14);
  border-radius:10px;padding:6px;display:none;min-width:210px;
  box-shadow:0 8px 28px rgba(0,0,0,.55)}
-.fly.show{display:block}
+#draw-bar .fly.show,.fly.show{display:block}
 .fly button{display:flex;gap:10px;align-items:center;width:100%;
  height:auto;padding:8px 10px;font-size:13.5px;text-align:left;
  border-radius:7px;white-space:nowrap;background:transparent;
@@ -1789,19 +1789,13 @@ function renderDrawBar(){
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
 function showFly(grp){
  const fly=grp.querySelector('.fly');if(!fly)return;
- if(fly.parentNode!=document.body){grp._fly=fly;document.body.appendChild(fly);
-  fly.addEventListener('mouseleave',()=>fly.classList.remove('show'));}
- const r=grp.getBoundingClientRect();
- fly.style.left=(r.right+8)+'px';
- fly.style.top=Math.max(8,Math.min(r.top,
-  window.innerHeight-fly.offsetHeight-8))+'px';
- fly.classList.add('show');
- const r2=fly.getBoundingClientRect();
- if(r2.bottom>window.innerHeight-8)
-  fly.style.top=(window.innerHeight-r2.height-8)+'px';}
+ fly.style.top='0px';fly.classList.add('show');
+ const r=fly.getBoundingClientRect();
+ if(r.bottom>window.innerHeight-8)
+  fly.style.top=(window.innerHeight-8-r.bottom)+'px';}
 function hideFly(grp){
- const fly=grp._fly||grp.querySelector('.fly');
- if(fly&&!fly.matches(':hover'))fly.classList.remove('show');}
+ const fly=grp.querySelector('.fly');
+ if(fly)fly.classList.remove('show');}
 function toggleMagnet(){
  CHART._magnetOff=!CHART._magnetOff;
  if(CHART.drawings)CHART.drawings.setMagnet(CHART._magnetOff?'off':'weak');
