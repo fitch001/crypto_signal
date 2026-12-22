@@ -275,18 +275,33 @@ table.kv td:first-child{color:var(--muted);width:170px}
  display:flex;align-items:center;justify-content:center}
 #draw-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 #draw-bar button.on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.55);color:#fff}
-#draw-style{position:absolute;top:8px;left:50%;transform:translateX(-50%);
- z-index:9;display:none;gap:6px;align-items:center;
- background:rgba(2,6,23,.85);border:1px solid rgba(255,255,255,.12);
- border-radius:12px;padding:6px 8px;backdrop-filter:blur(10px)}
+#draw-style{position:absolute;top:10px;left:50%;transform:translateX(-50%);
+ z-index:9;display:none;gap:2px;align-items:center;
+ background:#1e222d;border:1px solid rgba(255,255,255,.14);
+ border-radius:10px;padding:5px 8px;box-shadow:0 8px 28px rgba(0,0,0,.55)}
 #draw-style.show{display:flex}
-#draw-style .sw{width:20px;height:20px;border-radius:50%;cursor:pointer;
- border:2px solid rgba(255,255,255,.25);padding:0}
-#draw-style .sw.on{border-color:#fff;transform:scale(1.15)}
-#draw-style button{background:rgba(255,255,255,.06);color:#cbd5e1;
- border:1px solid rgba(255,255,255,.12);border-radius:8px;
- padding:3px 8px;font-size:12px;cursor:pointer}
-#draw-style button.on{background:rgba(139,92,246,.3);color:#fff}
+#draw-style>button{background:transparent;color:#d1d4dc;border:0;
+ border-radius:7px;padding:6px 9px;font-size:14px;cursor:pointer;
+ position:relative;line-height:1}
+#draw-style>button:hover{background:rgba(255,255,255,.09);color:#fff}
+#draw-style>button .u{position:absolute;left:8px;right:8px;bottom:2px;
+ height:3px;border-radius:2px}
+#draw-style .grip{color:#787b86;cursor:grab;font-size:12px;padding:0 2px}
+#draw-style .pop{position:absolute;top:calc(100% + 8px);left:50%;
+ transform:translateX(-50%);background:#1e222d;
+ border:1px solid rgba(255,255,255,.14);border-radius:10px;
+ padding:10px;display:none;box-shadow:0 8px 28px rgba(0,0,0,.55);
+ z-index:10;min-width:150px}
+#draw-style .pop.show{display:block}
+#draw-style .pop .row{display:flex;gap:6px;flex-wrap:wrap;max-width:190px}
+#draw-style .sw{width:22px;height:22px;border-radius:6px;cursor:pointer;
+ border:2px solid rgba(255,255,255,.2);padding:0}
+#draw-style .sw.on{border-color:#fff}
+#draw-style .pop button.opt{display:block;width:100%;text-align:left;
+ background:transparent;color:#d1d4dc;border:0;border-radius:7px;
+ padding:7px 10px;font-size:13px;cursor:pointer}
+#draw-style .pop button.opt:hover{background:rgba(255,255,255,.09)}
+#draw-style .pop button.opt.on{color:#2962ff}
 #draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
 #draw-bar.collapsed .sep{display:none}
@@ -1744,25 +1759,55 @@ function applyDrawStyle(patch){
   {color:style.color,width:style.width,lineStyle:style.lineStyle}));}
  catch(e){}
  renderDrawStyle();}
+function toggleDrawPop(name){
+ document.querySelectorAll('#draw-style .pop').forEach(p=>{
+  if(p.id!='pop-'+name)p.classList.remove('show');});
+ const el=$('pop-'+name);if(el)el.classList.toggle('show');}
 function renderDrawStyle(){
  const bar=$('draw-style');if(!bar)return;
  const d=selDrawing();
  if(!d){bar.className='';bar.innerHTML='';return;}
  const st=d.style||{};
  bar.className='show';
- bar.innerHTML=DRAW_COLORS.map(c=>'<button class="sw'+
-   (st.color==c?' on':'')+'" style="background:'+c+
-   '" title="颜色" onclick="applyDrawStyle({color:\''+c+'\'})"></button>').join('')+
-  [1,2,3].map(w=>'<button class="'+(st.width==w?'on':'')+
-   '" onclick="applyDrawStyle({width:'+w+'})">'+w+'px</button>').join('')+
-  [['solid','实线'],['dashed','虚线'],['dotted','点线']].map(([v,l])=>
-   '<button class="'+(st.lineStyle==v?'on':'')+
-   '" onclick="applyDrawStyle({lineStyle:\''+v+'\'})">'+l+'</button>').join('')+
-  (st.fillBackground!=null?'<button class="'+(st.fillBackground?'on':'')+
-   '" onclick="applyDrawStyle({fillBackground:'+(!st.fillBackground)+'})">填充</button>':'')+
-  (st.levels?'<button onclick="toggleFibExt()">扩展位</button>':'')+
-  '<button title="克隆一份" onclick="drawClone()">⧉</button>'+
+ const swatches=field=>'<div class="row">'+DRAW_COLORS.map(c=>
+  '<button class="sw'+(st[field]==c?' on':'')+'" style="background:'+c+
+  '" onclick="applyDrawStyle({'+field+':\''+c+'\'})"></button>').join('')+
+  '</div><div style="margin-top:8px;font-size:12px;color:#787b86">自定义 '+
+  '<input type="color" value="'+(st[field]||'#2962ff')+
+  '" onchange="applyDrawStyle({'+field+':this.value})"></div>';
+ bar.innerHTML='<span class="grip">⠿</span>'+
+  '<button title="线条颜色" onclick="toggleDrawPop(\'color\')">✎'+
+   '<span class="u" style="background:'+(st.color||'#2962ff')+'"></span></button>'+
+  '<div class="pop" id="pop-color">'+swatches('color')+'</div>'+
+  '<button title="文字颜色" onclick="toggleDrawPop(\'text\')">T'+
+   '<span class="u" style="background:'+(st.textColor||st.color||'#2962ff')+'"></span></button>'+
+  '<div class="pop" id="pop-text">'+swatches('textColor')+'</div>'+
+  '<button title="线宽" onclick="toggleDrawPop(\'width\')">— '+(st.width||2)+'px</button>'+
+  '<div class="pop" id="pop-width">'+[1,2,3,4].map(w=>
+   '<button class="opt'+(st.width==w?' on':'')+
+   '" onclick="applyDrawStyle({width:'+w+'});toggleDrawPop(\'width\')">'+
+   '━'.repeat(w)+' '+w+'px</button>').join('')+'</div>'+
+  '<button title="线型" onclick="toggleDrawPop(\'ls\')">'+
+   (st.lineStyle=='dashed'?'╌':st.lineStyle=='dotted'?'┄':'─')+'</button>'+
+  '<div class="pop" id="pop-ls">'+[['solid','── 实线'],['dashed','╌╌ 虚线'],
+   ['dotted','┄┄ 点线']].map(([v,l])=>'<button class="opt'+
+   (st.lineStyle==v?' on':'')+'" onclick="applyDrawStyle({lineStyle:\''+v+
+   '\'});toggleDrawPop(\'ls\')">'+l+'</button>').join('')+'</div>'+
+  '<button title="设置" onclick="toggleDrawPop(\'set\')">⚙</button>'+
+  '<div class="pop" id="pop-set">'+
+   (st.fillBackground!=null?'<button class="opt" onclick="applyDrawStyle({fillBackground:'+
+    (!st.fillBackground)+'})">填充：'+(st.fillBackground?'开':'关')+'</button>':'')+
+   (st.levels?'<button class="opt" onclick="toggleFibExt()">斐波那契扩展位开关</button>':'')+
+   '<button class="opt" onclick="drawClone()">克隆一份</button>'+
+   '<button class="opt" onclick="CHART.drawings.bringToFront(selDrawing().id)">置于顶层</button>'+
+   '<button class="opt" onclick="CHART.drawings.sendToBack(selDrawing().id)">置于底层</button></div>'+
+  '<button title="'+(d.locked?'解锁':'锁定')+'" onclick="toggleDrawLock()">'+
+   (d.locked?'🔒':'🔓')+'</button>'+
+  '<button title="隐藏" onclick="CHART.drawings.setHidden(selDrawing().id,true);renderDrawStyle()">👁</button>'+
   '<button title="删除" onclick="drawDelete();renderDrawStyle()">🗑</button>';}
+function toggleDrawLock(){
+ const d=selDrawing();if(!d)return;
+ CHART.drawings.update({...d,locked:!d.locked});renderDrawStyle();}
 function toggleFibExt(){
  const d=selDrawing();if(!d||!d.style.levels)return;
  const levels=d.style.levels.map(l=>l.coeff>1?{...l,visible:!l.visible}:l);
