@@ -264,8 +264,8 @@ table.kv td:first-child{color:var(--muted);width:170px}
  overflow:hidden;position:relative;box-shadow:var(--shadow);
  height:calc(100vh - 238px);min-height:520px;display:flex;flex-direction:column}
 #chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:grab}
-#draw-bar{position:absolute;left:8px;top:150px;z-index:8;display:flex;
- flex-direction:column;gap:4px;background:rgba(2,6,23,.78);
+#draw-bar{position:absolute;left:8px;top:150px;z-index:8;display:grid;
+ grid-template-columns:34px 34px;gap:4px;background:rgba(2,6,23,.78);
  border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:6px;
  backdrop-filter:blur(10px)}
 #draw-bar button{width:34px;height:34px;border-radius:9px;border:1px solid transparent;
@@ -273,7 +273,10 @@ table.kv td:first-child{color:var(--muted);width:170px}
  display:flex;align-items:center;justify-content:center}
 #draw-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 #draw-bar button.on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.55);color:#fff}
-#draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
+#draw-bar .sep{grid-column:1/-1;height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
+#draw-bar.collapsed{grid-template-columns:34px}
+#draw-bar.collapsed button:not(.draw-toggle){display:none}
+#draw-bar.collapsed .sep{display:none}
 #chart-box canvas,#rsi-box canvas{cursor:grab!important}
 #chart-box.dragging,#rsi-box.dragging,#chart-box.dragging canvas,#rsi-box.dragging canvas{cursor:grabbing!important}
 #chart-splitter{display:none;height:8px;flex:0 0 8px;cursor:row-resize;position:relative;z-index:7;
@@ -1672,7 +1675,11 @@ function setDrawTool(kind){
  CHART.drawings.setTool(CHART.drawTool==kind?null:kind);}
 function renderDrawBar(){
  const bar=$('draw-bar');if(!bar)return;
- bar.innerHTML='<button title="选择/移动" class="'+(!CHART.drawTool?'on':'')+
+ const collapsed=localStorage.getItem('drawBarCollapsed')=='1';
+ bar.classList.toggle('collapsed',collapsed);
+ bar.innerHTML='<button class="draw-toggle" title="'+(collapsed?'展开绘图工具':'收起绘图工具')+
+  '" onclick="toggleDrawBar()">'+(collapsed?'✎':'«')+'</button>'+
+  '<button title="选择/移动" class="'+(!CHART.drawTool?'on':'')+
   '" onclick="setDrawTool(null)">⌖</button><div class="sep"></div>'+
   DRAW_TOOLS.map(([k,icon,label])=>'<button title="'+label+'" class="'+
    (CHART.drawTool==k?'on':'')+'" onclick="setDrawTool(\''+k+'\')">'+
@@ -1680,6 +1687,9 @@ function renderDrawBar(){
   '<div class="sep"></div>'+
   '<button title="删除选中 (Delete)" onclick="drawDelete()">🗑</button>'+
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
+function toggleDrawBar(){
+ const c=localStorage.getItem('drawBarCollapsed')=='1';
+ localStorage.setItem('drawBarCollapsed',c?'0':'1');renderDrawBar();}
 function drawDelete(){
  if(!CHART.drawings)return;
  (CHART.drawings.selection()||[]).forEach(id=>CHART.drawings.remove(id));}
