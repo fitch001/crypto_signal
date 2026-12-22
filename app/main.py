@@ -320,6 +320,13 @@ async def indicators_lib():
                         media_type="application/javascript")
 
 
+@app.get("/static/drawing.js")
+async def drawing_lib():
+    """本地打包的绘图工具库（lightweight-charts-drawing MIT，不走 CDN）。"""
+    return FileResponse(os.path.join(STATIC, "drawing.js"),
+                        media_type="application/javascript")
+
+
 @app.get("/api/klines")
 async def klines(coin: str = "BTC", source: str = "币安",
                  interval: str = "15m"):
