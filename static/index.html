@@ -263,7 +263,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #chart-wrap{background:#0c1219;border:1px solid var(--line2);border-radius:14px;
  overflow:hidden;position:relative;box-shadow:var(--shadow);
  height:calc(100vh - 238px);min-height:520px;display:flex;flex-direction:column}
-#chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:grab}
+#chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:crosshair}
 #chart-area{display:flex;gap:8px;align-items:stretch;position:relative;z-index:30}
 #chart-area #chart-wrap{flex:1;min-width:0}
 #draw-bar{flex:0 0 auto;align-self:flex-start;display:flex;
@@ -323,7 +323,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
 #draw-bar.collapsed .grp{display:none}
 #draw-bar.collapsed .sep{display:none}
-#chart-box canvas,#rsi-box canvas{cursor:grab!important}
+#chart-box canvas,#rsi-box canvas{cursor:crosshair!important}
 #chart-box.dragging,#rsi-box.dragging,#chart-box.dragging canvas,#rsi-box.dragging canvas{cursor:grabbing!important}
 #chart-splitter{display:none;height:8px;flex:0 0 8px;cursor:row-resize;position:relative;z-index:7;
  background:#141f2f;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
@@ -1847,7 +1847,8 @@ function renderDrawStyle(){
   '</div><div style="margin-top:8px;font-size:12px;color:#787b86">自定义 '+
   '<input type="color" value="'+(st[field]||'#2962ff')+
   '" onchange="applyDrawStyle({'+field+':this.value})"></div>';
- bar.innerHTML='<span class="grip">⠿</span>'+
+ bar.innerHTML='<span class="grip" title="拖动菜单" '+
+  'onpointerdown="dragDrawStyle(event)">⠿</span>'+
   '<button title="线条颜色" onclick="toggleDrawPop(\'color\')">✎'+
    '<span class="u" style="background:'+(st.color||'#2962ff')+'"></span></button>'+
   '<div class="pop" id="pop-color">'+swatches('color')+'</div>'+
@@ -1877,6 +1878,21 @@ function renderDrawStyle(){
    (d.locked?'🔒':'🔓')+'</button>'+
   '<button title="隐藏" onclick="CHART.drawings.setHidden(selDrawing().id,true);renderDrawStyle()">👁</button>'+
   '<button title="删除" onclick="drawDelete();renderDrawStyle()">🗑</button>';}
+function dragDrawStyle(ev){
+ ev.preventDefault();
+ const bar=$('draw-style'),wrap=$('chart-wrap');
+ const br=bar.getBoundingClientRect(),wr=wrap.getBoundingClientRect();
+ const dx=ev.clientX-br.left,dy=ev.clientY-br.top;
+ bar.style.transform='none';
+ const move=e=>{
+  bar.style.left=Math.max(0,Math.min(wr.width-br.width,
+   e.clientX-wr.left-dx))+'px';
+  bar.style.top=Math.max(0,Math.min(wr.height-br.height,
+   e.clientY-wr.top-dy))+'px';};
+ const up=()=>{document.removeEventListener('pointermove',move);
+  document.removeEventListener('pointerup',up);};
+ document.addEventListener('pointermove',move);
+ document.addEventListener('pointerup',up);}
 function toggleDrawLock(){
  const d=selDrawing();if(!d)return;
  CHART.drawings.update({...d,locked:!d.locked});renderDrawStyle();}
