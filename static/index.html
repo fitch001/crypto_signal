@@ -270,8 +270,8 @@ table.kv td:first-child{color:var(--muted);width:170px}
  flex-direction:column;gap:4px;background:rgba(2,6,23,.78);
  border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:6px;
  backdrop-filter:blur(10px)}
-#draw-bar button{width:34px;height:34px;border-radius:9px;border:1px solid transparent;
- background:transparent;color:#cbd5e1;font-size:15px;cursor:pointer;
+#draw-bar button{width:42px;height:42px;border-radius:9px;border:1px solid transparent;
+ background:transparent;color:#e2e8f0;font-size:19px;font-weight:600;cursor:pointer;
  display:flex;align-items:center;justify-content:center}
 #draw-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 #draw-bar button.on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.55);color:#fff}
@@ -305,18 +305,21 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
 #draw-bar{position:relative}
 #draw-bar .grp{position:relative}
-#draw-bar .grp>button{width:40px}
+#draw-bar .grp>button{width:42px}
 #draw-bar .grp .arr{position:absolute;right:1px;bottom:1px;font-size:7px;
  color:#787b86;pointer-events:none}
-#draw-bar .fly{position:absolute;left:calc(100% + 8px);top:0;z-index:20;
+#draw-bar .fly,.fly{position:fixed;z-index:999;
  background:#1e222d;border:1px solid rgba(255,255,255,.14);
  border-radius:10px;padding:6px;display:none;min-width:210px;
  box-shadow:0 8px 28px rgba(0,0,0,.55)}
-#draw-bar .grp:hover .fly,#draw-bar .fly.show{display:block}
-#draw-bar .fly button{display:flex;gap:10px;align-items:center;width:100%;
- height:auto;padding:7px 10px;font-size:13px;text-align:left;
- border-radius:7px;white-space:nowrap}
-#draw-bar .fly button .ic{width:20px;text-align:center;font-size:15px}
+.fly.show{display:block}
+.fly button{display:flex;gap:10px;align-items:center;width:100%;
+ height:auto;padding:8px 10px;font-size:13.5px;text-align:left;
+ border-radius:7px;white-space:nowrap;background:transparent;
+ color:#d1d4dc;border:0;cursor:pointer;font-weight:500}
+.fly button:hover{background:rgba(255,255,255,.09);color:#fff}
+.fly button.on{background:rgba(41,98,255,.25);color:#fff}
+.fly button .ic{width:20px;text-align:center;font-size:15px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
 #draw-bar.collapsed .grp{display:none}
 #draw-bar.collapsed .sep{display:none}
@@ -1763,16 +1766,12 @@ function setDrawTool(kind){
  CHART.drawings.setTool(CHART.drawTool==kind?null:kind);}
 function renderDrawBar(){
  const bar=$('draw-bar');if(!bar)return;
- const collapsed=localStorage.getItem('drawBarCollapsed')=='1';
- bar.classList.toggle('collapsed',collapsed);
- bar.innerHTML='<button class="draw-toggle" title="'+
-  (collapsed?'展开绘图工具':'收起绘图工具')+
-  '" onclick="toggleDrawBar()">'+(collapsed?'✎':'«')+'</button>'+
-  '<button title="选择/移动" class="'+(!CHART.drawTool?'on':'')+
+ bar.innerHTML='<button title="选择/移动" class="'+(!CHART.drawTool?'on':'')+
   '" onclick="setDrawTool(null)">⌖</button>'+
   DRAW_GROUPS.map(([icon,label,tools])=>{
    const active=tools.some(([k])=>k==CHART.drawTool);
-   return '<div class="grp"><button title="'+label+'" class="'+
+   return '<div class="grp" onmouseenter="showFly(this)" '+
+    'onmouseleave="hideFly(this)"><button title="'+label+'" class="'+
     (active?'on':'')+'">'+icon+'</button><span class="arr">▸</span>'+
     '<div class="fly">'+tools.map(([k,ic,lb])=>
      '<button class="'+(CHART.drawTool==k?'on':'')+
@@ -1788,6 +1787,21 @@ function renderDrawBar(){
   '<button title="重做" onclick="drawRedo()">↪</button>'+
   '<button title="删除选中 (Delete)" onclick="drawDelete()">🗑</button>'+
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
+function showFly(grp){
+ const fly=grp.querySelector('.fly');if(!fly)return;
+ if(fly.parentNode!=document.body){grp._fly=fly;document.body.appendChild(fly);
+  fly.addEventListener('mouseleave',()=>fly.classList.remove('show'));}
+ const r=grp.getBoundingClientRect();
+ fly.style.left=(r.right+8)+'px';
+ fly.style.top=Math.max(8,Math.min(r.top,
+  window.innerHeight-fly.offsetHeight-8))+'px';
+ fly.classList.add('show');
+ const r2=fly.getBoundingClientRect();
+ if(r2.bottom>window.innerHeight-8)
+  fly.style.top=(window.innerHeight-r2.height-8)+'px';}
+function hideFly(grp){
+ const fly=grp._fly||grp.querySelector('.fly');
+ if(fly&&!fly.matches(':hover'))fly.classList.remove('show');}
 function toggleMagnet(){
  CHART._magnetOff=!CHART._magnetOff;
  if(CHART.drawings)CHART.drawings.setMagnet(CHART._magnetOff?'off':'weak');
