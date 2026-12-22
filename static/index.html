@@ -303,7 +303,22 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #draw-style .pop button.opt:hover{background:rgba(255,255,255,.09)}
 #draw-style .pop button.opt.on{color:#2962ff}
 #draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
+#draw-bar{position:relative}
+#draw-bar .grp{position:relative}
+#draw-bar .grp>button{width:40px}
+#draw-bar .grp .arr{position:absolute;right:1px;bottom:1px;font-size:7px;
+ color:#787b86;pointer-events:none}
+#draw-bar .fly{position:absolute;left:calc(100% + 8px);top:0;z-index:20;
+ background:#1e222d;border:1px solid rgba(255,255,255,.14);
+ border-radius:10px;padding:6px;display:none;min-width:210px;
+ box-shadow:0 8px 28px rgba(0,0,0,.55)}
+#draw-bar .grp:hover .fly,#draw-bar .fly.show{display:block}
+#draw-bar .fly button{display:flex;gap:10px;align-items:center;width:100%;
+ height:auto;padding:7px 10px;font-size:13px;text-align:left;
+ border-radius:7px;white-space:nowrap}
+#draw-bar .fly button .ic{width:20px;text-align:center;font-size:15px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
+#draw-bar.collapsed .grp{display:none}
 #draw-bar.collapsed .sep{display:none}
 #chart-box canvas,#rsi-box canvas{cursor:grab!important}
 #chart-box.dragging,#rsi-box.dragging,#chart-box.dragging canvas,#rsi-box.dragging canvas{cursor:grabbing!important}
@@ -1676,17 +1691,37 @@ function ensureChart(){
  return true;}
 /* 绘图工具栏 (v4.63): lightweight-charts-drawing 本地打包;
    画线按币种存 localStorage, 换币自动切换。 */
-const DRAW_TOOLS=[
- ['trend-line','╱','趋势线'],['ray','↗','射线'],
- ['horizontal-line','─','水平线'],['horizontal-ray','⊢','水平射线'],
- ['vertical-line','│','垂直线'],['rectangle','▭','矩形'],
- ['parallel-channel','⫽','平行通道'],['fib-retracement','≋','斐波那契回撤'],
- ['arrow','➔','箭头'],['text','T','文字'],['price-range','↕','价格区间测量'],
- ['extended-line','⤢','延长线(双向)'],['cross-line','✛','十字线'],
- ['brush','✎','画笔'],['polyline','⌁','折线'],['circle','○','圆'],
- ['ellipse','⬭','椭圆'],['triangle','△','三角形'],
- ['long-position','↥','多头仓位框'],['short-position','↧','空头仓位框'],
- ['price-note','⚑','价格标注'],['anchored-vwap','∿','锚定VWAP']];
+const DRAW_GROUPS=[
+ ['╱','趋势线工具',[
+  ['trend-line','╱','趋势线'],['ray','↗','射线'],
+  ['extended-line','⤢','延长线'],['horizontal-line','─','水平线'],
+  ['horizontal-ray','⊢','水平射线'],['vertical-line','│','垂直线'],
+  ['cross-line','✛','十字线'],['parallel-channel','⫽','平行通道'],
+  ['arrow','➔','箭头'],['polyline','⌁','折线']]],
+ ['≋','斐波那契与江恩',[
+  ['fib-retracement','≋','斐波那契回撤'],
+  ['trend-based-fib-extension','≏','趋势斐波那契扩展'],
+  ['fib-channel','⫾','斐波那契通道'],['fib-time-zone','𝄜','斐波那契时区'],
+  ['gann-fan','⋔','江恩扇形'],['gann-box','▦','江恩盒']]],
+ ['⋈','形态工具',[
+  ['pitchfork','⋈','音叉'],['elliott-impulse','〰','艾略特推动浪'],
+  ['elliott-correction','∿','艾略特调整浪'],
+  ['head-and-shoulders','⛰','头肩顶/底'],['xabcd-pattern','✕','XABCD 形态'],
+  ['abcd-pattern','Ⓐ','ABCD 形态'],['triangle-pattern','△','三角形形态']]],
+ ['▭','形状与画笔',[
+  ['rectangle','▭','矩形'],['rotated-rectangle','▱','旋转矩形'],
+  ['circle','○','圆'],['ellipse','⬭','椭圆'],['triangle','△','三角形'],
+  ['brush','✎','画笔'],['highlighter','🖍','荧光笔']]],
+ ['T','文字与标注',[
+  ['text','T','文字'],['price-note','⚑','价格标注'],
+  ['price-label','🏷','价格标签'],['note','🗒','便签'],
+  ['callout','💬','标注框'],['signpost','🪧','路牌']]],
+ ['↕','测量与仓位',[
+  ['price-range','↕','价格区间'],['date-range','↔','日期区间'],
+  ['date-and-price-range','⤡','日期价格区间'],
+  ['long-position','↥','多头仓位'],['short-position','↧','空头仓位'],
+  ['anchored-vwap','∿','锚定 VWAP'],
+  ['anchored-volume-profile','▥','锚定成交量分布']]]];
 function drawKey(){return 'drawings:'+(CHART.coin||'BTC');}
 function initDrawings(){
  if(CHART.drawings||typeof LightweightChartsDrawing=='undefined')return;
@@ -1730,18 +1765,42 @@ function renderDrawBar(){
  const bar=$('draw-bar');if(!bar)return;
  const collapsed=localStorage.getItem('drawBarCollapsed')=='1';
  bar.classList.toggle('collapsed',collapsed);
- bar.innerHTML='<button class="draw-toggle" title="'+(collapsed?'展开绘图工具':'收起绘图工具')+
+ bar.innerHTML='<button class="draw-toggle" title="'+
+  (collapsed?'展开绘图工具':'收起绘图工具')+
   '" onclick="toggleDrawBar()">'+(collapsed?'✎':'«')+'</button>'+
   '<button title="选择/移动" class="'+(!CHART.drawTool?'on':'')+
-  '" onclick="setDrawTool(null)">⌖</button><div class="sep"></div>'+
-  DRAW_TOOLS.map(([k,icon,label])=>'<button title="'+label+'" class="'+
-   (CHART.drawTool==k?'on':'')+'" onclick="setDrawTool(\''+k+'\')">'+
-   icon+'</button>').join('')+
+  '" onclick="setDrawTool(null)">⌖</button>'+
+  DRAW_GROUPS.map(([icon,label,tools])=>{
+   const active=tools.some(([k])=>k==CHART.drawTool);
+   return '<div class="grp"><button title="'+label+'" class="'+
+    (active?'on':'')+'">'+icon+'</button><span class="arr">▸</span>'+
+    '<div class="fly">'+tools.map(([k,ic,lb])=>
+     '<button class="'+(CHART.drawTool==k?'on':'')+
+     '" onclick="setDrawTool(\''+k+'\')"><span class="ic">'+ic+
+     '</span>'+lb+'</button>').join('')+'</div></div>';}).join('')+
+  '<div class="sep"></div>'+
+  '<button title="磁吸开关" class="'+(CHART._magnetOff?'':'on')+
+  '" onclick="toggleMagnet()">🧲</button>'+
+  '<button title="锁定全部画线" onclick="lockAllDrawings()">🔒</button>'+
+  '<button title="隐藏/显示全部画线" onclick="toggleAllDrawings()">👁</button>'+
   '<div class="sep"></div>'+
   '<button title="撤销" onclick="drawUndo()">↩</button>'+
   '<button title="重做" onclick="drawRedo()">↪</button>'+
   '<button title="删除选中 (Delete)" onclick="drawDelete()">🗑</button>'+
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
+function toggleMagnet(){
+ CHART._magnetOff=!CHART._magnetOff;
+ if(CHART.drawings)CHART.drawings.setMagnet(CHART._magnetOff?'off':'weak');
+ renderDrawBar();}
+function lockAllDrawings(){
+ if(!CHART.drawings)return;
+ const all=CHART.drawings.drawings();
+ const target=!all.every(d=>d.locked);
+ all.forEach(d=>CHART.drawings.update({...d,locked:target}));}
+function toggleAllDrawings(){
+ if(!CHART.drawings)return;
+ CHART._drawHidden=!CHART._drawHidden;
+ CHART.drawings.setDrawingsVisible(!CHART._drawHidden);}
 function toggleDrawBar(){
  const c=localStorage.getItem('drawBarCollapsed')=='1';
  localStorage.setItem('drawBarCollapsed',c?'0':'1');renderDrawBar();}
