@@ -155,10 +155,17 @@ assert binance.evaluate({"direction": "short", "entry": [105, 110],
                          "sl": 115, "tp": [90, 95]}, 104)[2] == "未入场"
 assert binance.evaluate({"direction": "short", "entry": [105, 110],
                          "sl": 115, "tp": [90, 95]}, 105)[2] == "已入场"
+# v4.62: 没入场过不判终态 (价格已在止盈区但没触及入场)
 assert binance.evaluate({"direction": "short", "entry": [105],
-                         "sl": 115, "tp": [90, 95]}, 95)[2] == "已止盈"
+                         "sl": 115, "tp": [90, 95]}, 95)[2] == "未入场"
+assert binance.evaluate({"direction": "long", "entry": [1519],
+                         "sl": 1507, "tp": [1535]}, 1540)[2] == "未入场"
 assert binance.evaluate({"direction": "short", "entry": [105],
-                         "sl": 115, "tp": [90]}, 116)[2] == "已止损"
+                         "sl": 115, "tp": [90, 95],
+                         "entry_state": "已入场"}, 95)[2] == "已止盈"
+assert binance.evaluate({"direction": "short", "entry": [105],
+                         "sl": 115, "tp": [90],
+                         "entry_state": "已入场"}, 116)[2] == "已止损"
 print("binance evaluate ok")
 
 # 3) kol item mapping
