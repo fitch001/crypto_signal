@@ -275,6 +275,18 @@ table.kv td:first-child{color:var(--muted);width:170px}
  display:flex;align-items:center;justify-content:center}
 #draw-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 #draw-bar button.on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.55);color:#fff}
+#draw-style{position:absolute;top:8px;left:50%;transform:translateX(-50%);
+ z-index:9;display:none;gap:6px;align-items:center;
+ background:rgba(2,6,23,.85);border:1px solid rgba(255,255,255,.12);
+ border-radius:12px;padding:6px 8px;backdrop-filter:blur(10px)}
+#draw-style.show{display:flex}
+#draw-style .sw{width:20px;height:20px;border-radius:50%;cursor:pointer;
+ border:2px solid rgba(255,255,255,.25);padding:0}
+#draw-style .sw.on{border-color:#fff;transform:scale(1.15)}
+#draw-style button{background:rgba(255,255,255,.06);color:#cbd5e1;
+ border:1px solid rgba(255,255,255,.12);border-radius:8px;
+ padding:3px 8px;font-size:12px;cursor:pointer}
+#draw-style button.on{background:rgba(139,92,246,.3);color:#fff}
 #draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
 #draw-bar.collapsed .sep{display:none}
@@ -751,6 +763,7 @@ form.settings label{color:#94a3b8}
       <div id="chart-area">
        <div id="draw-bar"></div>
        <div id="chart-wrap">
+        <div id="draw-style"></div>
         <div id="chart-box"></div>
         <div id="chart-legend"></div>
         <div id="chart-splitter" title="拖动调整主图/副图高度，双击恢复默认"></div>
@@ -1661,10 +1674,21 @@ function initDrawings(){
   CHART.drawings=new LightweightChartsDrawing.DrawingManager(
    CHART.chart,CHART.series.cs,{magnet:'weak',dragToPlace:true});
  }catch(e){console.warn('drawing init failed',e);return;}
+ try{LightweightChartsDrawing.setNumberFormat({
+  formatNumber:(v,digits)=>Number(v).toFixed(
+   digits!=null?Math.min(digits,CHART.decimals||2):(CHART.decimals||2)),
+  formatPercent:(v,digits)=>Number(v).toFixed(digits!=null?digits:2)+'%',
+  formatVolume:v=>String(Math.round(v))});}catch(e){}
  const saveDraw=()=>{try{localStorage.setItem(drawKey(),
   CHART.drawings.exportJSON());}catch(e){}};
  ['change','add','update','remove'].forEach(ev=>CHART.drawings.on(ev,saveDraw));
  CHART.drawings.on('tool',kind=>{CHART.drawTool=kind;renderDrawBar();});
+ CHART.drawings.on('selection',()=>renderDrawStyle());
+ CHART.drawings.on('add',ev=>{
+  const last=localStorage.getItem('drawStyle');
+  if(last&&ev&&ev.drawing){try{const st=JSON.parse(last);
+   CHART.drawings.update({...ev.drawing,
+    style:{...ev.drawing.style,...st}});}catch(e){}}});
  CHART.drawings.on('textEdit',ev=>{
   const cur=(ev.drawing&&ev.drawing.text)||'';
   const txt=prompt('输入文字',cur);
@@ -1695,6 +1719,35 @@ function renderDrawBar(){
 function toggleDrawBar(){
  const c=localStorage.getItem('drawBarCollapsed')=='1';
  localStorage.setItem('drawBarCollapsed',c?'0':'1');renderDrawBar();}
+const DRAW_COLORS=['#2962ff','#f23645','#089981','#ff9800','#e040fb',
+ '#00bcd4','#ffeb3b','#ffffff'];
+function selDrawing(){
+ if(!CHART.drawings)return null;
+ const ids=CHART.drawings.selection()||[];
+ return ids.length?CHART.drawings.get(ids[0]):null;}
+function applyDrawStyle(patch){
+ const d=selDrawing();if(!d)return;
+ const style={...d.style,...patch};
+ CHART.drawings.update({...d,style});
+ try{localStorage.setItem('drawStyle',JSON.stringify(
+  {color:style.color,width:style.width,lineStyle:style.lineStyle}));}
+ catch(e){}
+ renderDrawStyle();}
+function renderDrawStyle(){
+ const bar=$('draw-style');if(!bar)return;
+ const d=selDrawing();
+ if(!d){bar.className='';bar.innerHTML='';return;}
+ const st=d.style||{};
+ bar.className='show';
+ bar.innerHTML=DRAW_COLORS.map(c=>'<button class="sw'+
+   (st.color==c?' on':'')+'" style="background:'+c+
+   '" title="颜色" onclick="applyDrawStyle({color:\''+c+'\'})"></button>').join('')+
+  [1,2,3].map(w=>'<button class="'+(st.width==w?'on':'')+
+   '" onclick="applyDrawStyle({width:'+w+'})">'+w+'px</button>').join('')+
+  [['solid','实线'],['dashed','虚线'],['dotted','点线']].map(([v,l])=>
+   '<button class="'+(st.lineStyle==v?'on':'')+
+   '" onclick="applyDrawStyle({lineStyle:\''+v+'\'})">'+l+'</button>').join('')+
+  '<button title="删除" onclick="drawDelete();renderDrawStyle()">🗑</button>';}
 function drawDelete(){
  if(!CHART.drawings)return;
  (CHART.drawings.selection()||[]).forEach(id=>CHART.drawings.remove(id));}
