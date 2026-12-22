@@ -1512,6 +1512,8 @@ function initFreeDrag(box,getChart,getSeries){
  box.addEventListener('pointerdown',ev=>{
   if(ev.pointerType=='touch'||ev.button!=0)return;
   if(CHART.drawTool)return; /* 绘图模式下不拖图 */
+  try{if(CHART.drawings&&CHART.drawings.selection().length)return;}
+  catch(e){} /* 有选中画线时不拖图, 否则锚点拖不动; 点空白处取消选中后恢复 */
   const chart=getChart(),series=getSeries();
   if(!chart||!series)return;
   const rect=box.getBoundingClientRect();
