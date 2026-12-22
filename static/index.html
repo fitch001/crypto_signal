@@ -308,7 +308,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
 #draw-bar .grp>button{width:42px}
 #draw-bar .grp .arr{position:absolute;right:1px;bottom:1px;font-size:7px;
  color:#787b86;pointer-events:none}
-#draw-bar .fly,.fly{position:absolute;left:calc(100% + 8px);top:0;z-index:999;
+#draw-bar .fly,.fly{position:absolute;left:calc(100% + 2px);top:0;z-index:999;
  background:#1e222d;border:1px solid rgba(255,255,255,.14);
  border-radius:10px;padding:6px;display:none;min-width:210px;
  box-shadow:0 8px 28px rgba(0,0,0,.55)}
@@ -1788,14 +1788,19 @@ function renderDrawBar(){
   '<button title="删除选中 (Delete)" onclick="drawDelete()">🗑</button>'+
   '<button title="清空本币种画线" onclick="drawClear()">✕</button>';}
 function showFly(grp){
+ clearTimeout(grp._flyTimer);
  const fly=grp.querySelector('.fly');if(!fly)return;
+ if(!fly._hoverBound){fly._hoverBound=true;
+  fly.addEventListener('mouseenter',()=>clearTimeout(grp._flyTimer));
+  fly.addEventListener('mouseleave',()=>hideFly(grp));}
  fly.style.top='0px';fly.classList.add('show');
  const r=fly.getBoundingClientRect();
  if(r.bottom>window.innerHeight-8)
   fly.style.top=(window.innerHeight-8-r.bottom)+'px';}
 function hideFly(grp){
- const fly=grp.querySelector('.fly');
- if(fly)fly.classList.remove('show');}
+ const fly=grp.querySelector('.fly');if(!fly)return;
+ clearTimeout(grp._flyTimer);
+ grp._flyTimer=setTimeout(()=>fly.classList.remove('show'),350);}
 function toggleMagnet(){
  CHART._magnetOff=!CHART._magnetOff;
  if(CHART.drawings)CHART.drawings.setMagnet(CHART._magnetOff?'off':'weak');
