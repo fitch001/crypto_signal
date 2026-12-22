@@ -264,8 +264,10 @@ table.kv td:first-child{color:var(--muted);width:170px}
  overflow:hidden;position:relative;box-shadow:var(--shadow);
  height:calc(100vh - 238px);min-height:520px;display:flex;flex-direction:column}
 #chart-box{width:100%;flex:1 1 auto;min-height:0;cursor:grab}
-#draw-bar{position:absolute;left:8px;top:150px;z-index:8;display:grid;
- grid-template-columns:34px 34px;gap:4px;background:rgba(2,6,23,.78);
+#chart-area{display:flex;gap:8px;align-items:stretch}
+#chart-area #chart-wrap{flex:1;min-width:0}
+#draw-bar{flex:0 0 auto;align-self:flex-start;display:flex;
+ flex-direction:column;gap:4px;background:rgba(2,6,23,.78);
  border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:6px;
  backdrop-filter:blur(10px)}
 #draw-bar button{width:34px;height:34px;border-radius:9px;border:1px solid transparent;
@@ -273,8 +275,7 @@ table.kv td:first-child{color:var(--muted);width:170px}
  display:flex;align-items:center;justify-content:center}
 #draw-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 #draw-bar button.on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.55);color:#fff}
-#draw-bar .sep{grid-column:1/-1;height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
-#draw-bar.collapsed{grid-template-columns:34px}
+#draw-bar .sep{height:1px;background:rgba(255,255,255,.1);margin:2px 4px}
 #draw-bar.collapsed button:not(.draw-toggle){display:none}
 #draw-bar.collapsed .sep{display:none}
 #chart-box canvas,#rsi-box canvas{cursor:grab!important}
@@ -747,14 +748,16 @@ form.settings label{color:#94a3b8}
         <span style="color:#8a94a6;font-size:12.5px" id="chart-symbol"></span>
         <button class="btn ghost small" id="chart-latest-btn" onclick="chartBackToLatest()" title="回到最新 K 线并恢复价格自适应">回到最新</button>
       </div>
-      <div id="chart-wrap">
-        <div id="draw-bar"></div>
+      <div id="chart-area">
+       <div id="draw-bar"></div>
+       <div id="chart-wrap">
         <div id="chart-box"></div>
         <div id="chart-legend"></div>
         <div id="chart-splitter" title="拖动调整主图/副图高度，双击恢复默认"></div>
         <div id="rsi-wrap"><div id="rsi-box"></div><div id="rsi-legend"></div></div>
         <div id="macd-wrap"><div id="macd-box"></div><div id="macd-legend"></div></div>
         <div id="chart-hint"></div>
+       </div>
       </div>
       <div id="chart-ops-hint" style="color:#7d8da3;font-size:12px;margin-top:6px">操作：滚轮缩放时间 · 价格轴上滚轮或 Ctrl+滚轮缩放价格 · 拖拽平移 · 双击复位</div>
       <div style="color:#8a94a6;font-size:12.5px;margin-top:10px">自建实时图表：K 线直连对应交易所合约公开接口（币种下拉前两项固定 BTC/ETH，其后为看板币种），当前 K 线由行情流逐秒更新，与看板现价同源无延迟。预设指标 ATR通道(EMA20±2×ATR14)、EMA65、EMA144、成交量、RSI(14) 副图（30/50/70 参考线）默认显示，布林带(20,2) 与 MACD(12,26,9) 保留但默认不显示，工具栏可开关，主图与副图之间的分隔条可上下拖动调整高度（双击恢复默认，比例自动记住）；图表可自由操作：按住 K 线区任意位置上下左右自由拖动（左右移时间、上下移价格）、滚轮缩放时间、价格轴上滚轮或 Ctrl/Shift+滚轮缩放价格（Y 轴）、拖价格轴缩放价格、拖时间轴缩放时间、触摸双指缩放；拖到历史区后实时 tick 不会把视图拽回最新，点工具栏「回到最新」或双击图表回最新端。从信号卡「看图」进来会画入场/止损/止盈线（多个止盈逐条画，只在主图）。ATR/RSI/EMA 均为手写 Wilder 标准口径。RSI 看方向与衰竭（50 中轴、70/30 极端、背离），ATR 看波动与止损宽度（止损参考 1~1.5 倍 ATR）。</div>
