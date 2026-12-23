@@ -2185,7 +2185,8 @@ function drawSignalLines(){
   CHART.lines.push(cs.createPriceLine({price:+price,color,lineWidth:1,
    lineVisible:false,axisLabelVisible:true,
    title:title+' '+fmtPrice(+price)}));};
- (s.entry||[]).forEach((p,i)=>add(p,'#4da3ff','入场'+(s.entry.length>1?(i+1):'')));
+ const dirTxt=s.direction=='long'?'入场多':s.direction=='short'?'入场空':'入场';
+ (s.entry||[]).forEach((p,i)=>add(p,'#4da3ff',dirTxt+(s.entry.length>1?(i+1):'')));
  add(s.sl,'#f6465d','止损');
  (s.tp||[]).slice(0,5).forEach((p,i)=>add(p,'#2ebd85','止盈'+(s.tp.length>1?(i+1):'')));}
 function chartBackToLatest(){
