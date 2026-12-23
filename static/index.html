@@ -1752,7 +1752,7 @@ function initDrawings(){
  if(CHART.drawings||typeof LightweightChartsDrawing=='undefined')return;
  try{
   CHART.drawings=new LightweightChartsDrawing.DrawingManager(
-   CHART.chart,CHART.series.cs,{magnet:'weak',dragToPlace:true});
+   CHART.chart,CHART.series.cs,{magnet:'off',dragToPlace:true});
  }catch(e){console.warn('drawing init failed',e);return;}
  try{LightweightChartsDrawing.setNumberFormat({
   formatNumber:(v,digits)=>Number(v).toFixed(
@@ -1800,7 +1800,7 @@ function renderDrawBar(){
      '" onclick="setDrawTool(\''+k+'\')"><span class="ic">'+ic+
      '</span>'+lb+'</button>').join('')+'</div></div>';}).join('')+
   '<div class="sep"></div>'+
-  '<button title="磁吸开关" class="'+(CHART._magnetOff?'':'on')+
+  '<button title="磁吸开关" class="'+(CHART._magnetOff===false?'on':'')+
   '" onclick="toggleMagnet()">🧲</button>'+
   '<button title="锁定全部画线" onclick="lockAllDrawings()">🔒</button>'+
   '<button title="隐藏/显示全部画线" onclick="toggleAllDrawings()">👁</button>'+
@@ -1824,7 +1824,7 @@ function hideFly(grp){
  clearTimeout(grp._flyTimer);
  grp._flyTimer=setTimeout(()=>fly.classList.remove('show'),350);}
 function toggleMagnet(){
- CHART._magnetOff=!CHART._magnetOff;
+ CHART._magnetOff=CHART._magnetOff===false?true:false;
  if(CHART.drawings)CHART.drawings.setMagnet(CHART._magnetOff?'off':'weak');
  renderDrawBar();}
 function lockAllDrawings(){
