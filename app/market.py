@@ -42,7 +42,7 @@ def _derivatives():
     return out
 
 
-def _macro():
+def _macro(cfg):
     out = {}
     st = _get("https://stablecoins.llama.fi/stablecoins"
               "?includePrices=false")["peggedAssets"]
@@ -57,7 +57,10 @@ def _macro():
     fg = _get("https://api.alternative.me/fng/?limit=1")["data"][0]
     out["fear_greed"] = {"value": int(fg["value"]),
                          "label": fg["value_classification"]}
-    g = _get("https://api.coingecko.com/api/v3/global")["data"]
+    cg_key = (cfg.get("coingecko_key") or "").strip()
+    g = _get("https://api.coingecko.com/api/v3/global",
+             headers={**UA, **({"x-cg-demo-api-key": cg_key}
+                               if cg_key else {})})["data"]
     out["mcap"] = g["total_market_cap"]["usd"]
     out["mcap_change_24h"] = g["market_cap_change_percentage_24h_usd"]
     out["btc_dominance"] = g["market_cap_percentage"]["btc"]
@@ -94,9 +97,30 @@ def _whales(cfg):
             whale_alert = "已接入"
         except Exception as e:
             whale_alert = f"拉取失败：{str(e)[:80]}"
+    eth_key = (cfg.get("etherscan_key") or "").strip()
+    etherscan = "未接入（设置页填 Etherscan Key 后启用 ETH/USDT 大额）"
+    if eth_key:
+        try:
+            d = _get("https://api.etherscan.io/v2/api",
+                     params={"chainid": 1, "module": "account",
+                             "action": "tokentx",
+                             "contractaddress":
+                             "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+                             "page": 1, "offset": 100, "sort": "desc",
+                             "apikey": eth_key})
+            for t in d.get("result") or []:
+                usd = int(t.get("value") or 0) / 1e6
+                if usd >= min_usd:
+                    items.append({"chain": "USDT", "amount": usd,
+                                  "usd": usd, "txid": t.get("hash"),
+                                  "source": "Etherscan",
+                                  "time": int(t.get("timeStamp") or 0)})
+            etherscan = "已接入"
+        except Exception as e:
+            etherscan = f"拉取失败：{str(e)[:80]}"
     items.sort(key=lambda x: -(x.get("usd") or 0))
     return {"items": items[:30], "min_usd": min_usd,
-            "whale_alert": whale_alert}
+            "whale_alert": whale_alert, "etherscan": etherscan}
 
 
 def snapshot(force=False):
@@ -108,7 +132,7 @@ def snapshot(force=False):
             return _cache["data"]
     data = {"at": time.time()}
     from concurrent.futures import ThreadPoolExecutor
-    jobs = {"derivatives": _derivatives, "macro": _macro,
+    jobs = {"derivatives": _derivatives, "macro": lambda: _macro(cfg),
             "whales": lambda: _whales(cfg)}
     with ThreadPoolExecutor(max_workers=3) as ex:
         futs = {n: ex.submit(fn) for n, fn in jobs.items()}

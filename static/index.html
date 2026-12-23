@@ -904,6 +904,8 @@ form.settings label{color:#94a3b8}
       <div class="sec">市场风向</div>
       <label>市场风向刷新间隔（秒）</label><input id="market_refresh_sec" type="number" min="15">
       <label>巨鲸流金额阈值（USD）</label><input id="whale_min_usd" type="number" min="10000">
+      <label>CoinGecko Demo Key（可选）</label><input id="coingecko_key" type="password" placeholder="留空用免费公开限额">
+      <label>Etherscan Key（可选）</label><input id="etherscan_key" type="password" placeholder="填了启用 ETH/USDT 大额转账">
       <label>Whale Alert API Key（可选）</label><input id="whale_alert_key" type="password" placeholder="留空不启用；填了显示交易所流入/流出">
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
@@ -984,7 +986,7 @@ async function loadMarket(){
    <td>${fmtUsd(x.oi_usd)}</td><td>${x.ls_ratio!=null?x.ls_ratio.toFixed(2):'—'}</td></tr>`;}).join('')+'</table>');
  const w=d.whales;
  h+='<h3 style="margin:14px 0 8px">巨鲸流（≥'+fmtUsd(w&&w.min_usd)+'）</h3>'+(err(w)||
-  `<div style="color:#8a94a6;font-size:12px;margin-bottom:6px">Whale Alert：${esc(w.whale_alert)} · BTC 大额来自 mempool.space</div>`+
+  `<div style="color:#8a94a6;font-size:12px;margin-bottom:6px">Whale Alert：${esc(w.whale_alert)} · Etherscan：${esc(w.etherscan||'')} · BTC 大额来自 mempool.space</div>`+
   (w.items.length?`<table class="kv">${w.items.map(i=>`<tr>
     <td>${esc(i.chain)} ${i.amount!=null?Number(i.amount).toLocaleString(undefined,{maximumFractionDigits:2}):''}</td>
     <td>${fmtUsd(i.usd)}</td>
@@ -1430,6 +1432,8 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('market_refresh_sec').value=c.market_refresh_sec||60;
  $('whale_min_usd').value=c.whale_min_usd||1000000;
  $('whale_alert_key').value=c.whale_alert_key||'';
+ $('coingecko_key').value=c.coingecko_key||'';
+ $('etherscan_key').value=c.etherscan_key||'';
  dbRoleRows(c.debate_models);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
@@ -1443,6 +1447,8 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.market_refresh_sec=+$('market_refresh_sec').value||60;
  o.whale_min_usd=+$('whale_min_usd').value||1000000;
  o.whale_alert_key=$('whale_alert_key').value;
+ o.coingecko_key=$('coingecko_key').value;
+ o.etherscan_key=$('etherscan_key').value;
  o.debate_models=dbCollectRoles();return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}

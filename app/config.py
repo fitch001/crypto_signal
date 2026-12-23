@@ -75,7 +75,9 @@ DEFAULTS = {
     "tg_mark_read": True,
     "market_refresh_sec": 60,   # 市场风向刷新间隔（秒）
     "whale_min_usd": 1000000,   # 巨鲸流金额阈值（USD）
-    "whale_alert_key": "",      # Whale Alert API Key（可选，填了启用交易所流入/流出）       # 扫描/收到信号后自动把 TG 频道设为已读      # log prefilter-rejected TG candidates to app.log
+    "whale_alert_key": "",
+    "coingecko_key": "",        # CoinGecko Demo Key（可选，提高限额）
+    "etherscan_key": "",        # Etherscan Key（可选，启用 ETH/USDT 大额转账）      # Whale Alert API Key（可选，填了启用交易所流入/流出）       # 扫描/收到信号后自动把 TG 频道设为已读      # log prefilter-rejected TG candidates to app.log
     "debate_models": {},        # {main/review: {model, base_url, api_key}}
     "log_retention_days": 7,    # 轮转日志保留天数，程序每天自动清理过期日志
 }
