@@ -859,6 +859,7 @@ form.settings label{color:#94a3b8}
       <div class="hint">api_id/api_hash 在 my.telegram.org 创建应用获取。填好先点「保存设置」，再发送验证码。</div>
       <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
       <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
+      <label>TG 自动已读</label><select id="tg_mark_read"><option value="true">开（扫描/收到后频道设为已读）</option><option value="false">关</option></select>
       <label>预筛拒绝日志</label><select id="tg_debug_log"><option value="false">关</option><option value="true">开（被拒候选写 app.log 排查漏信号）</option></select>
       <div class="sec">观潮 KOL（自动登录）</div>
       <label>邮箱</label><input id="kol_email" placeholder="填邮箱密码后点测试登录，过期自动续期">
@@ -1362,6 +1363,7 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('llm_semantic_enabled').value=String(c.llm_semantic_enabled!==false);
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);
+ $('tg_mark_read').value=String(c.tg_mark_read!==false);
  dbRoleRows(c.debate_models);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
@@ -1371,6 +1373,7 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.llm_semantic_enabled=$('llm_semantic_enabled').value=='true';
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
  o.tg_debug_log=$('tg_debug_log').value=='true';
+ o.tg_mark_read=$('tg_mark_read').value=='true';
  o.debate_models=dbCollectRoles();return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}

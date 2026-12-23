@@ -71,7 +71,8 @@ DEFAULTS = {
     "llm_recognize_prompt": DEFAULT_RECOGNIZE_PROMPT,
     "notify_enabled": True,     # Windows toast on new signal
     "notify_mode": "all",       # all = every new signal; feasible = only 可行/谨慎可行 after AI analysis
-    "tg_debug_log": False,      # log prefilter-rejected TG candidates to app.log
+    "tg_debug_log": False,
+    "tg_mark_read": True,       # 扫描/收到信号后自动把 TG 频道设为已读      # log prefilter-rejected TG candidates to app.log
     "debate_models": {},        # {main/review: {model, base_url, api_key}}
     "log_retention_days": 7,    # 轮转日志保留天数，程序每天自动清理过期日志
 }

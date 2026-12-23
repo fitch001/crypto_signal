@@ -495,6 +495,7 @@ async def catch_up(limit_per_chat=20):
                                     _finish(*prepared)))
                     except Exception as e:
                         log.warning("TG 补抓置顶 %s(%s) 失败: %s", label, raw, e)
+                await _mark_read(raw, ent)
             except Exception as e:
                 failures.append(f"{label}({raw})：{_short_reason(e)}")
                 log.warning("TG 补抓会话 %s(%s) 失败: %s", label, raw, e)
@@ -531,6 +532,23 @@ async def shutdown():
 
 
 
+_last_read_ack = {}
+
+
+async def _mark_read(raw, ent=None):
+    """把已扫描频道设为已读（设置 tg_mark_read 可关，60 秒内同频道只发一次）。"""
+    if not config.load().get("tg_mark_read", True):
+        return
+    now = time.time()
+    if now - _last_read_ack.get(raw, 0) < 60:
+        return
+    _last_read_ack[raw] = now
+    try:
+        await _client.send_read_acknowledge(ent or _entities.get(raw))
+    except Exception as e:
+        log.warning("TG 设已读失败 %s: %s", raw, e)
+
+
 async def _handle_event(event):
     """Realtime NewMessage handler (module-level so tests can drive it)."""
     try:
@@ -551,6 +569,7 @@ async def _handle_event(event):
         if prepared:
             # 识别异步跑，不阻塞监听；卡片/弹窗在识别通过后出现
             asyncio.create_task(_finish(*prepared))
+        asyncio.create_task(_mark_read(raw))
     except Exception as e:
         state.set_status("tg", "处理出错", str(e)[:200])
 
