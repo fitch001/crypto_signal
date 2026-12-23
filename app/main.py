@@ -3,7 +3,7 @@ import asyncio, time, hashlib, json, logging, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from . import binance, chart, config, db, debate, easycoin, feed, kol, llm, logclean, notify, state, tg
+from . import binance, chart, config, db, debate, easycoin, feed, kol, llm, logclean, market, notify, state, tg
 
 log = logging.getLogger("signal-app.main")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -406,6 +406,24 @@ async def dismiss_infeasible():
     return {"ok": True, "deleted": deleted}
 
 
+@app.get("/api/market")
+async def get_market():
+    import asyncio
+    return await asyncio.to_thread(market.snapshot)
+
+
+@app.post("/api/easycoin/refresh")
+async def easycoin_refresh():
+    easycoin.coins(force=True)
+    return {"ok": True, **easycoin.status()}
+
+
+@app.post("/api/easycoin/clear")
+async def easycoin_clear():
+    easycoin.clear()
+    return {"ok": True, **easycoin.status()}
+
+
 @app.post("/api/clear")
 async def clear_board():
     """一键清空看板全部信号（TG+观潮，软删除保留去重）。"""
@@ -525,7 +543,7 @@ async def post_chat(sid: str, request: Request):
 @app.get("/api/settings")
 async def get_settings():
     cfg = config.load()
-    for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password"):
+    for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password", "whale_alert_key"):
         cfg[k] = "********" if cfg.get(k) else ""
     # v4.16: 旧 config.json 里的旧分析提示词不自动覆盖，设置页
     # 提供「恢复默认提示词（V2）」一键换新；这里下发默认文本与

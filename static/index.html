@@ -712,6 +712,8 @@ form.settings label{color:#94a3b8}
     <a data-view="safextm" onclick="show('safextm')"><svg viewBox="0 0 24 24"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/></svg><span class="lbl">SafeXTM 信号</span><span class="cnt" id="cnt-safextm">0</span></a>
     <div class="grp">AI</div>
     <a data-view="debate" onclick="show('debate')"><svg viewBox="0 0 24 24"><path d="M12 3v3"/><rect x="4" y="8" width="16" height="12" rx="2"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/><path d="M9 17h6"/></svg><span class="lbl">AI 分析</span></a>
+    <div class="grp">市场</div>
+    <a data-view="market" onclick="show('market')"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg><span class="lbl">市场风向</span></a>
     <div class="grp">图表</div>
     <a data-view="chart" onclick="show('chart')"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg><span class="lbl">图表</span></a>
     <div class="grp">系统</div>
@@ -848,6 +850,11 @@ form.settings label{color:#94a3b8}
         <div id="db-history"></div>
       </div>
     </section>
+    <section class="view" id="view-market">
+      <div class="panel"><h3>市场风向 <span style="color:#8a94a6;font-size:12px" id="market-at"></span>
+      <button class="btn ghost small" style="float:right" onclick="loadMarket(true)">刷新</button></h3>
+      <div id="market-body"><div class="empty">加载中…</div></div></div>
+    </section>
     <section class="view" id="view-settings">
       <div class="panel">
       <div id="msg"></div>
@@ -859,6 +866,9 @@ form.settings label{color:#94a3b8}
       <div class="hint">api_id/api_hash 在 my.telegram.org 创建应用获取。填好先点「保存设置」，再发送验证码。</div>
       <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
       <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
+      <label>市场风向刷新间隔（秒）</label><input id="market_refresh_sec" type="number" min="15">
+      <label>巨鲸流金额阈值（USD）</label><input id="whale_min_usd" type="number" min="10000">
+      <label>Whale Alert API Key（可选）</label><input id="whale_alert_key" type="password" placeholder="留空不启用；填了显示交易所流入/流出">
       <label>TG 自动已读</label><select id="tg_mark_read"><option value="true">开（扫描/收到后频道设为已读）</option><option value="false">关</option></select>
       <label>预筛拒绝日志</label><select id="tg_debug_log"><option value="false">关</option><option value="true">开（被拒候选写 app.log 排查漏信号）</option></select>
       <div class="sec">观潮 KOL（自动登录）</div>
@@ -943,7 +953,45 @@ form.settings label{color:#94a3b8}
 const $=id=>document.getElementById(id);
 let SIGNALS=[], STATUS={}, VIEW='overview', CHAT_ID=null, CHAT_BUSY=false;
 const SELECTED=new Set(); /* 勾选的信号 id；切页/筛选/SSE 刷新都保留，只剔除已下板的 */
-const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',safextm:'SafeXTM 信号',chart:'图表',debate:'AI 分析',settings:'设置'};
+const TITLES={overview:'总览',all:'全部信号',tg:'TG 信号',kol:'观潮信号',safextm:'SafeXTM 信号',chart:'图表',market:'市场风向',debate:'AI 分析',settings:'设置'};
+function fmtUsd(v){if(v==null||!isFinite(v))return'—';
+ const a=Math.abs(v);
+ if(a>=1e12)return'$'+(v/1e12).toFixed(2)+'T';
+ if(a>=1e9)return'$'+(v/1e9).toFixed(2)+'B';
+ if(a>=1e6)return'$'+(v/1e6).toFixed(2)+'M';
+ return'$'+Math.round(v).toLocaleString();}
+async function loadMarket(){
+ const el=$('market-body');el.innerHTML='<div class="empty">拉取真实数据中…</div>';
+ let d;try{d=await(await fetch('/api/market')).json();}
+ catch(e){el.innerHTML='<div class="empty">拉取失败：'+esc(e.message)+'</div>';return;}
+ $('market-at').textContent='更新于 '+ago(d.at);
+ const err=x=>x&&x.error?`<div class="empty">${esc(x.error)}</div>`:null;
+ let h='';
+ const m=d.macro;
+ h+='<h3 style="margin:14px 0 8px">宏观资金</h3>'+(err(m)||
+  `<div class="stats">
+   <div class="stat"><div class="t">恐贪指数</div><div class="v">${m.fear_greed.value}</div><div class="d">${esc(m.fear_greed.label)}</div></div>
+   <div class="stat"><div class="t">总市值</div><div class="v">${fmtUsd(m.mcap)}</div><div class="d">24h ${m.mcap_change_24h>=0?'+':''}${m.mcap_change_24h.toFixed(2)}%</div></div>
+   <div class="stat"><div class="t">BTC 占比</div><div class="v">${m.btc_dominance.toFixed(1)}%</div><div class="d">CoinGecko</div></div>
+   <div class="stat"><div class="t">稳定币总供应</div><div class="v">${fmtUsd(m.stable_total)}</div><div class="d">DefiLlama</div></div></div>
+   <table class="kv">${m.stable_top.map(s=>`<tr><td>${esc(s.symbol)}</td><td>${fmtUsd(s.cap)}</td></tr>`).join('')}</table>`);
+ const dv=d.derivatives;
+ h+='<h3 style="margin:14px 0 8px">衍生品拥挤度（OKX）</h3>'+(err(dv)||
+  `<table class="kv"><tr><td></td><td>资金费率</td><td>持仓量</td><td>多空账户比</td></tr>`+
+  ['BTC','ETH'].map(c=>{const x=dv[c]||{};return `<tr><td>${c}</td>
+   <td style="color:${x.funding>=0?'#2ebd85':'#f6465d'}">${x.funding!=null?x.funding.toFixed(4)+'%':'—'}</td>
+   <td>${fmtUsd(x.oi_usd)}</td><td>${x.ls_ratio!=null?x.ls_ratio.toFixed(2):'—'}</td></tr>`;}).join('')+'</table>');
+ const w=d.whales;
+ h+='<h3 style="margin:14px 0 8px">巨鲸流（≥'+fmtUsd(w&&w.min_usd)+'）</h3>'+(err(w)||
+  `<div style="color:#8a94a6;font-size:12px;margin-bottom:6px">Whale Alert：${esc(w.whale_alert)} · BTC 大额来自 mempool.space</div>`+
+  (w.items.length?`<table class="kv">${w.items.map(i=>`<tr>
+    <td>${esc(i.chain)} ${i.amount!=null?Number(i.amount).toLocaleString(undefined,{maximumFractionDigits:2}):''}</td>
+    <td>${fmtUsd(i.usd)}</td>
+    <td style="color:#8a94a6">${i.from?esc(i.from)+' → '+esc(i.to):esc(i.source)}</td>
+    <td style="color:#8a94a6">${esc((i.txid||'').slice(0,12))}…</td></tr>`).join('')}</table>`
+   :'<div class="empty">当前无达到阈值的大额交易</div>'));
+ h+='<h3 style="margin:14px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
+ el.innerHTML=h;}
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
@@ -952,6 +1000,8 @@ function show(v){VIEW=v;
  $('view-settings').classList.toggle('on',v=='settings');
  $('view-chart').classList.toggle('on',v=='chart');
  $('view-debate').classList.toggle('on',v=='debate');
+ $('view-market').classList.toggle('on',v=='market');
+ if(v=='market')loadMarket();
  if(v=='debate'){dbEstimate();dbLoadHistory();}
  if(v=='chart')initChart();
  if(v=='settings')loadSettings();
@@ -1364,6 +1414,9 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('notify_enabled').value=String(c.notify_enabled!==false);$('notify_mode').value=c.notify_mode||'all';
  $('tg_debug_log').value=String(!!c.tg_debug_log);
  $('tg_mark_read').value=String(c.tg_mark_read!==false);
+ $('market_refresh_sec').value=c.market_refresh_sec||60;
+ $('whale_min_usd').value=c.whale_min_usd||1000000;
+ $('whale_alert_key').value=c.whale_alert_key||'';
  dbRoleRows(c.debate_models);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
@@ -1374,6 +1427,9 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.notify_enabled=$('notify_enabled').value=='true';o.notify_mode=$('notify_mode').value;
  o.tg_debug_log=$('tg_debug_log').value=='true';
  o.tg_mark_read=$('tg_mark_read').value=='true';
+ o.market_refresh_sec=+$('market_refresh_sec').value||60;
+ o.whale_min_usd=+$('whale_min_usd').value||1000000;
+ o.whale_alert_key=$('whale_alert_key').value;
  o.debate_models=dbCollectRoles();return o;}
 async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
  $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
