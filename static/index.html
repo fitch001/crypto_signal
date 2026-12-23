@@ -866,9 +866,6 @@ form.settings label{color:#94a3b8}
       <div class="hint">api_id/api_hash 在 my.telegram.org 创建应用获取。填好先点「保存设置」，再发送验证码。</div>
       <label>验证码</label><div class="row"><input id="tg_code"><button class="btn ghost small" onclick="tgSendCode()">发送验证码</button></div>
       <label>两步验证密码</label><div class="row"><input id="tg_pwd" type="password" placeholder="没开两步验证可空"><button class="btn ghost small" onclick="tgSignIn()">登录 TG</button></div>
-      <label>市场风向刷新间隔（秒）</label><input id="market_refresh_sec" type="number" min="15">
-      <label>巨鲸流金额阈值（USD）</label><input id="whale_min_usd" type="number" min="10000">
-      <label>Whale Alert API Key（可选）</label><input id="whale_alert_key" type="password" placeholder="留空不启用；填了显示交易所流入/流出">
       <label>TG 自动已读</label><select id="tg_mark_read"><option value="true">开（扫描/收到后频道设为已读）</option><option value="false">关</option></select>
       <label>预筛拒绝日志</label><select id="tg_debug_log"><option value="false">关</option><option value="true">开（被拒候选写 app.log 排查漏信号）</option></select>
       <div class="sec">观潮 KOL（自动登录）</div>
@@ -904,6 +901,10 @@ form.settings label{color:#94a3b8}
         <button class="btn ghost small" onclick="dbPreset('all')">一键：全部用主模型</button>
       </div>
       <div id="db-role-rows"></div>
+      <div class="sec">市场风向</div>
+      <label>市场风向刷新间隔（秒）</label><input id="market_refresh_sec" type="number" min="15">
+      <label>巨鲸流金额阈值（USD）</label><input id="whale_min_usd" type="number" min="10000">
+      <label>Whale Alert API Key（可选）</label><input id="whale_alert_key" type="password" placeholder="留空不启用；填了显示交易所流入/流出">
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
       <label>弹窗范围</label><select id="notify_mode">
@@ -992,6 +993,18 @@ async function loadMarket(){
    :'<div class="empty">当前无达到阈值的大额交易</div>'));
  h+='<h3 style="margin:14px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
  el.innerHTML=h;}
+function initSettingsCollapse(){
+ document.querySelectorAll('#view-settings .sec').forEach(sec=>{
+  if(sec._collapseBound)return;sec._collapseBound=true;
+  sec.style.cursor='pointer';sec.title='点击折叠/展开';
+  sec.innerHTML='▾ '+sec.innerHTML;
+  sec.onclick=()=>{
+   const closed=sec.dataset.closed=='1';
+   sec.dataset.closed=closed?'0':'1';
+   sec.innerHTML=(closed?'▾ ':'▸ ')+sec.innerHTML.slice(2);
+   let el=sec.nextElementSibling;
+   while(el&&!el.classList.contains('sec')){
+    el.style.display=closed?'':'none';el=el.nextElementSibling;}};});}
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
@@ -1004,7 +1017,7 @@ function show(v){VIEW=v;
  if(v=='market')loadMarket();
  if(v=='debate'){dbEstimate();dbLoadHistory();}
  if(v=='chart')initChart();
- if(v=='settings')loadSettings();
+ if(v=='settings'){loadSettings();initSettingsCollapse();}
  if(['all','tg','kol','safextm'].includes(v))renderList();
  if(v=='overview')renderOverview();
  updateBatchBar();}
