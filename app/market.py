@@ -61,6 +61,34 @@ def _derivatives():
                       "long-short-account-ratio",
                       params={"ccy": coin, "period": "1H"})["data"]
             d["ls_ratio"] = float(ls[0][1]) if ls else None
+            try:
+                oih = _get("https://www.okx.com/api/v5/rubik/stat/"
+                           "contracts/open-interest-volume",
+                           params={"ccy": coin, "period": "1H"})["data"]
+                if len(oih) > 1 and float(oih[1][1]):
+                    d["oi_change_1h"] = (float(oih[0][1])
+                                         / float(oih[1][1]) - 1) * 100
+            except Exception:
+                pass
+            try:
+                liq = _get("https://www.okx.com/api/v5/public/"
+                           "liquidation-orders",
+                           params={"instType": "SWAP",
+                                   "uly": f"{coin}-USDT",
+                                   "state": "filled", "limit": 100})
+                long_usd = short_usd = 0.0
+                for row in liq.get("data") or []:
+                    for det in row.get("details") or []:
+                        usd = float(det.get("sz") or 0) * float(
+                            det.get("bkPx") or 0) / 100
+                        if det.get("posSide") == "long":
+                            long_usd += usd
+                        else:
+                            short_usd += usd
+                d["liq_long"] = long_usd
+                d["liq_short"] = short_usd
+            except Exception:
+                pass
             out[coin] = d
         return out
     return _cached("derivatives", 60, fetch)

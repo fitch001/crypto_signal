@@ -989,19 +989,26 @@ async function loadMarket(){
    <table class="kv">${m.stable_top.map(s=>`<tr><td>${esc(s.symbol)}</td><td>${fmtUsd(s.cap)}</td></tr>`).join('')}</table>`);
  const dv=d.derivatives;
  h+='<h3 style="margin:14px 0 8px">衍生品拥挤度（OKX）</h3>'+(err(dv)||
-  `<table class="kv"><tr><td></td><td>资金费率</td><td>持仓量</td><td>多空账户比</td></tr>`+
+  `<table class="kv"><tr><td></td><td>资金费率</td><td>持仓量</td><td>OI 1h变化</td><td>多空账户比</td><td>多单爆仓</td><td>空单爆仓</td></tr>`+
   ['BTC','ETH'].map(c=>{const x=dv[c]||{};return `<tr><td>${c}</td>
    <td style="color:${x.funding>=0?'#2ebd85':'#f6465d'}">${x.funding!=null?x.funding.toFixed(4)+'%':'—'}</td>
-   <td>${fmtUsd(x.oi_usd)}</td><td>${x.ls_ratio!=null?x.ls_ratio.toFixed(2):'—'}</td></tr>`;}).join('')+'</table>');
+   <td>${fmtUsd(x.oi_usd)}</td>
+   <td>${x.oi_change_1h!=null?(x.oi_change_1h>=0?'+':'')+x.oi_change_1h.toFixed(2)+'%':'—'}</td>
+   <td>${x.ls_ratio!=null?x.ls_ratio.toFixed(2):'—'}</td>
+   <td>${fmtUsd(x.liq_long)}</td><td>${fmtUsd(x.liq_short)}</td></tr>`;}).join('')+'</table>');
  const w=d.whales;
- h+='<h3 style="margin:14px 0 8px">巨鲸流（≥'+fmtUsd(w&&w.min_usd)+'）</h3>'+(err(w)||
+ window._whaleItems=(w&&w.items)||[];
+ h+='<h3 style="margin:14px 0 8px">实时巨鲸异动流（≥'+fmtUsd(w&&w.min_usd)+'）</h3>'+(err(w)||
+  `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+   <select id="wf-coin" onchange="renderWhaleFeed()"><option value="">全部币种</option>
+    ${[...new Set(window._whaleItems.map(i=>i.chain))].map(c=>`<option>${esc(c)}</option>`).join('')}</select>
+   <select id="wf-min" onchange="renderWhaleFeed()">
+    <option value="0">全部金额</option><option value="5000000">$5M+</option>
+    <option value="10000000">$10M+</option><option value="50000000">$50M+</option></select>
+   <span style="color:#8a94a6;font-size:12px" id="wf-count"></span></div>
+   <div id="whale-feed"></div>`+
   `<div style="color:#8a94a6;font-size:12px;margin-bottom:6px">Whale Alert：${esc(w.whale_alert)} · Etherscan：${esc(w.etherscan||'')} · BTC 大额来自 mempool.space</div>`+
-  (w.items.length?`<table class="kv">${w.items.map(i=>`<tr>
-    <td>${esc(i.chain)} ${i.amount!=null?Number(i.amount).toLocaleString(undefined,{maximumFractionDigits:2}):''}</td>
-    <td>${fmtUsd(i.usd)}</td>
-    <td style="color:#8a94a6">${i.from?esc(i.from)+' → '+esc(i.to):esc(i.source)}</td>
-    <td style="color:#8a94a6">${esc((i.txid||'').slice(0,12))}…</td></tr>`).join('')}</table>`
-   :'<div class="empty">当前无达到阈值的大额交易</div>'));
+'');
  h+='<h3 style="margin:14px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
  h+=`<h3 style="margin:14px 0 8px">巨鲸地址榜</h3>
   <div class="empty">未接入（需链上数据商 Key，如 Whale Alert 付费版/Nansen；不造数）</div>`;
@@ -1013,9 +1020,15 @@ async function loadMarket(){
   · 假信号过滤：单笔大额但无后续跟随、或内部钱包互转，不算方向信号</div>`;
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
  h+=`<h3 style="margin:14px 0 8px">预警规则</h3>
-  <div class="row" style="gap:8px">
+  <div class="row" style="gap:8px;flex-wrap:wrap">
+   <input id="rule-name" placeholder="规则名称" style="flex:1">
+   <select id="rule-coin"><option value="">全部币种</option><option>BTC</option>
+    <option>ETH</option><option>USDT</option><option>USDC</option></select>
+   <select id="rule-dir"><option value="">全部方向</option>
+    <option value="in">交易所转入(抛压)</option>
+    <option value="out">交易所转出(吸筹)</option></select>
    <input id="rule-usd" type="number" placeholder="金额阈值 USD" style="flex:1">
-   <button class="btn ghost small" onclick="addWhaleRule()">添加规则</button></div>
+   <button class="btn ghost small" onclick="addWhaleRule()">添加并启用</button></div>
   <div id="rule-list">${rules.map((r,i)=>
    `<div style="margin-top:6px">≥ ${fmtUsd(r.usd)} 巨鲸异动时弹窗
     <button class="btn ghost small" onclick="delWhaleRule(${i})">删除</button></div>`).join('')
@@ -1028,11 +1041,27 @@ async function loadMarket(){
    `<tr><td>${esc(a.name)}</td>
     <td><span class="tag ${a.key?'good':'bad'}">${a.key?'已接入':'未填 Key'}</span></td>
     <td style="color:#8a94a6">${esc(a.rule)}</td></tr>`).join('')}</table>`;
- el.innerHTML=h;}
+ el.innerHTML=h;renderWhaleFeed();}
+function renderWhaleFeed(){
+ const el=$('whale-feed');if(!el)return;
+ const coin=($('wf-coin')||{}).value||'',min=+((($('wf-min')||{}).value)||0);
+ const items=(window._whaleItems||[]).filter(i=>
+  (!coin||i.chain==coin)&&i.usd>=min);
+ const cnt=$('wf-count');if(cnt)cnt.textContent='共 '+items.length+' 条';
+ el.innerHTML=items.length?`<table class="kv">
+  <tr><td>资产/数量</td><td>估值</td><td>发送方 → 接收方</td><td>详情</td></tr>`+
+  items.map(i=>`<tr>
+   <td>${esc(i.chain)} ${i.amount!=null?Number(i.amount).toLocaleString(undefined,{maximumFractionDigits:2}):''}</td>
+   <td>${fmtUsd(i.usd)}</td>
+   <td style="color:#8a94a6">${i.from?esc(i.from)+' → '+esc(i.to):esc(i.source)}</td>
+   <td style="color:#8a94a6">${esc((i.txid||'').slice(0,12))}…</td></tr>`).join('')
+  +'</table>':'<div class="empty">当前无达到阈值的大额交易</div>';}
 function addWhaleRule(){
  const usd=+$('rule-usd').value;if(!usd){toast('先填金额阈值');return;}
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
- rules.push({usd});localStorage.setItem('whaleRules',JSON.stringify(rules));
+ rules.push({usd,name:$('rule-name').value||'',
+  coin:$('rule-coin').value,dir:$('rule-dir').value});
+ localStorage.setItem('whaleRules',JSON.stringify(rules));
  toast('✓ 预警规则已添加');loadMarket();}
 function delWhaleRule(i){
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
