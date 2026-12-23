@@ -964,41 +964,86 @@ function fmtUsd(v){if(v==null||!isFinite(v))return'—';
  if(a>=1e6)return'$'+(v/1e6).toFixed(2)+'M';
  return'$'+Math.round(v).toLocaleString();}
 async function loadMarket(){
- const el=$('market-body');el.innerHTML='<div class="empty">拉取真实数据中…</div>';
+ const el=$('market-body');if(!el)return;
+ el.innerHTML='<div class="empty">加载中…</div>';
  let d;try{d=await(await fetch('/api/market')).json();}
  catch(e){el.innerHTML='<div class="empty">拉取失败：'+esc(e.message)+'</div>';return;}
  $('market-at').textContent='更新于 '+ago(d.at);toast('✓ 市场风向已更新');
  const err=x=>x&&x.error?`<div class="empty">${esc(x.error)}</div>`:null;
- let h='';
- const v=d.verdict||{};
- h+=`<h3 style="margin:14px 0 8px">总览研判</h3>
-  <div class="stats">
-   <div class="stat"><div class="t">巨鲸吸筹强度指数</div>
-    <div class="v">${v.score??'—'}<span style="font-size:14px;color:#8a94a6"> / 100</span></div>
-    <div class="d">${esc(v.label||'')}</div></div>
-   <div class="stat"><div class="t">巨鲸异动</div><div class="v">${v.whale_count??0} 笔</div>
-    <div class="d">最大单笔 ${fmtUsd(v.whale_max)}</div></div></div>
-  <div style="color:#8a94a6;font-size:12.5px">为什么这么判：${(v.reasons||[]).map(esc).join('；')||'数据不足'}</div>`;
- const m=d.macro;
- h+='<h3 style="margin:14px 0 8px">宏观资金</h3>'+(err(m)||
-  `<div class="stats">
-   <div class="stat"><div class="t">恐贪指数</div><div class="v">${m.fear_greed.value}</div><div class="d">${esc(m.fear_greed.label)}</div></div>
-   <div class="stat"><div class="t">总市值</div><div class="v">${fmtUsd(m.mcap)}</div><div class="d">24h ${m.mcap_change_24h>=0?'+':''}${m.mcap_change_24h.toFixed(2)}%</div></div>
-   <div class="stat"><div class="t">BTC 占比</div><div class="v">${m.btc_dominance.toFixed(1)}%</div><div class="d">CoinGecko</div></div>
-   <div class="stat"><div class="t">稳定币总供应</div><div class="v">${fmtUsd(m.stable_total)}</div><div class="d">DefiLlama</div></div></div>
-   <table class="kv">${m.stable_top.map(s=>`<tr><td>${esc(s.symbol)}</td><td>${fmtUsd(s.cap)}</td></tr>`).join('')}</table>`);
- const dv=d.derivatives;
- h+='<h3 style="margin:14px 0 8px">衍生品拥挤度（OKX）</h3>'+(err(dv)||
-  `<table class="kv"><tr><td></td><td>资金费率</td><td>持仓量</td><td>OI 1h变化</td><td>多空账户比</td><td>多单爆仓</td><td>空单爆仓</td></tr>`+
+ const bar=(v,color)=>`<div style="height:8px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden">
+  <div style="height:100%;width:${Math.max(0,Math.min(100,v||0))}%;border-radius:99px;background:${color}"></div></div>`;
+ const card=(t,v,sub,extra='')=>`<div class="stat"><div class="t">${t}</div>
+  <div class="v">${v}</div><div class="d">${sub||''}</div>${extra}</div>`;
+ const v=d.verdict||{},m=d.macro||{},w=d.whales||{},dv=d.derivatives||{};
+ const fg=(m.fear_greed||{}).value;
+ const inflow=(w.items||[]).filter(i=>i.to&&!String(i.to).includes('未知'))
+  .reduce((s,i)=>s+i.usd,0);
+ const outflow=(w.items||[]).filter(i=>i.from&&!String(i.from).includes('未知'))
+  .reduce((s,i)=>s+i.usd,0);
+ const net=outflow-inflow;
+ let h=`<h3 style="margin:14px 0 8px">总览研判</h3><div class="stats">
+  ${card('巨鲸净流向',(net>=0?'-':'+')+fmtUsd(Math.abs(net)),
+   net>=0?'净流出 · 偏吸筹':'净流入 · 偏派发',
+   `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px">
+    <span>流入 <b style="color:#f87171">${fmtUsd(inflow)}</b></span>
+    <span>流出 <b style="color:#34d399">${fmtUsd(outflow)}</b></span></div>`)}
+  ${card('大额异动笔数 (≥'+fmtUsd(w.min_usd)+')',(v.whale_count??0)+' 笔',
+   '≥$10M 巨单: '+((w.items||[]).filter(i=>i.usd>=1e7).length)+' 笔 · 最大单笔 '+fmtUsd(v.whale_max))}
+  ${card('市场恐惧/贪婪指数',(fg??'—')+' <span style="font-size:14px;color:#8a94a6">/ 100</span>',
+   esc((m.fear_greed||{}).label||''),
+   bar(fg,'linear-gradient(90deg,#f87171,#fbbf24,#34d399)')+
+   '<div style="display:flex;justify-content:space-between;font-size:11px;color:#8a94a6"><span>极度恐惧</span><span>中性</span><span>极度贪婪</span></div>')}
+  ${card('巨鲸吸筹强度指数',(v.score??'—')+' <span style="font-size:14px;color:#8a94a6">/ 100</span>',
+   esc(v.label||''),bar(v.score,'#34d399')+
+   '<div style="display:flex;justify-content:space-between;font-size:11px;color:#8a94a6"><span>派发抛压</span><span>均衡</span><span>强力吸筹</span></div>')}
+ </div>
+ <div class="panel" style="margin-top:12px">
+  <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px">
+   <div><div style="color:#8a94a6;font-size:12px">综合市场风向研判</div>
+    <div style="font-size:34px;font-weight:800;color:${(v.score||50)>=50?'#34d399':'#f87171'}">${esc(v.label||'—')}
+     <span style="font-size:14px;color:#8a94a6;font-weight:400">置信度 ${v.score??'—'} / 100</span></div></div>
+   <div style="max-width:480px;color:#cbd5e1;font-size:13px;line-height:1.7">
+    <b style="color:#34d399">巨鲸 vs 散户背离：</b>
+    恐贪 ${fg??'—'}，吸筹分 ${v.score??'—'}。
+    ${(fg!=null&&fg<40&&(v.score||0)>=55)?'散户恐惧而巨鲸吸筹，偏看涨背离。':
+      (fg!=null&&fg>60&&(v.score||0)<45)?'散户贪婪而巨鲸派发，偏看跌背离。':'暂无明显背离。'}
+   </div></div>
+  <div class="stats" style="margin-top:12px">
+   ${card('现货巨鲸净流向 <span style="float:right;color:#8a94a6">权重 35%</span>',v.score??'—',
+     net>=0?'交易所净流出偏多':'交易所净流入偏多',bar(v.score,'#34d399'))}
+   ${card('衍生品拥挤与费率 <span style="float:right;color:#8a94a6">权重 25%</span>',
+     dv.BTC?Math.max(0,Math.min(100,Math.round(50-(dv.BTC.funding||0)*1000))):'—',
+     dv.BTC?('BTC 费率 '+(dv.BTC.funding||0).toFixed(4)+'% · 多空比 '+(dv.BTC.ls_ratio||0).toFixed(2)):'',
+     bar(dv.BTC?50-(dv.BTC.funding||0)*1000:0,'#34d399'))}
+   ${card('稳定币弹药库 <span style="float:right;color:#8a94a6">权重 20%</span>',
+     m.stable_total?Math.min(100,Math.round(m.stable_total/3e9)):'—',
+     '总供应 '+fmtUsd(m.stable_total),bar(m.stable_total?m.stable_total/3e9:0,'#34d399'))}
+   ${card('机构与 ETF 动向 <span style="float:right;color:#8a94a6">权重 20%</span>','—',
+     '未接入（无稳定免费源）',bar(0,'#64748b'))}
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">
+   <div style="font-size:13px;line-height:1.8"><b>为什么这么判：</b>
+    ${(v.reasons||[]).map(esc).join('；')||'数据不足'}</div>
+   <div style="font-size:13px;line-height:1.8;color:#fbbf24"><b>假信号过滤提示：</b>
+    单一巨额转账常含交易所内部归集、OTC 场外结算与做市商调仓，结合方向标注后再评估抛压/吸筹。</div>
+  </div></div>`;
+ h+='<h3 style="margin:18px 0 8px">宏观资金</h3>'+(err(m)||`<div class="stats">
+  ${card('总市值',fmtUsd(m.mcap),'24h '+(m.mcap_change_24h>=0?'+':'')+(m.mcap_change_24h||0).toFixed(2)+'% · CoinGecko')}
+  ${card('BTC 占比',(m.btc_dominance||0).toFixed(1)+'%','CoinGecko')}
+  ${card('稳定币总供应',fmtUsd(m.stable_total),'DefiLlama')}</div>
+  <table class="kv">${(m.stable_top||[]).map(s=>
+   `<tr><td>${esc(s.symbol)}</td><td>${fmtUsd(s.cap)}</td></tr>`).join('')}</table>`);
+ h+='<h3 style="margin:18px 0 8px">衍生品拥挤度（OKX）</h3>'+(err(dv)||
+  `<table class="kv"><tr><td></td><td>资金费率</td><td>持仓量</td><td>OI 1h变化</td>
+   <td>多空账户比</td><td>多单爆仓</td><td>空单爆仓</td></tr>`+
   ['BTC','ETH'].map(c=>{const x=dv[c]||{};return `<tr><td>${c}</td>
-   <td style="color:${x.funding>=0?'#2ebd85':'#f6465d'}">${x.funding!=null?x.funding.toFixed(4)+'%':'—'}</td>
+   <td style="color:${(x.funding||0)>=0?'#34d399':'#f87171'}">${(x.funding||0).toFixed(4)}%</td>
    <td>${fmtUsd(x.oi_usd)}</td>
    <td>${x.oi_change_1h!=null?(x.oi_change_1h>=0?'+':'')+x.oi_change_1h.toFixed(2)+'%':'—'}</td>
    <td>${x.ls_ratio!=null?x.ls_ratio.toFixed(2):'—'}</td>
    <td>${fmtUsd(x.liq_long)}</td><td>${fmtUsd(x.liq_short)}</td></tr>`;}).join('')+'</table>');
- const w=d.whales;
- window._whaleItems=(w&&w.items)||[];
- h+='<h3 style="margin:14px 0 8px">实时巨鲸异动流（≥'+fmtUsd(w&&w.min_usd)+'）</h3>'+(err(w)||
+ window._whaleItems=w.items||[];
+ h+='<h3 style="margin:18px 0 8px">实时巨鲸异动流（≥'+fmtUsd(w.min_usd)+'）</h3>'+(err(w)||
   `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
    <select id="wf-coin" onchange="renderWhaleFeed()"><option value="">全部币种</option>
     ${[...new Set(window._whaleItems.map(i=>i.chain))].map(c=>`<option>${esc(c)}</option>`).join('')}</select>
@@ -1006,20 +1051,19 @@ async function loadMarket(){
     <option value="0">全部金额</option><option value="5000000">$5M+</option>
     <option value="10000000">$10M+</option><option value="50000000">$50M+</option></select>
    <span style="color:#8a94a6;font-size:12px" id="wf-count"></span></div>
-   <div id="whale-feed"></div>`+
-  `<div style="color:#8a94a6;font-size:12px;margin-bottom:6px">Whale Alert：${esc(w.whale_alert)} · Etherscan：${esc(w.etherscan||'')} · BTC 大额来自 mempool.space</div>`+
-'');
- h+='<h3 style="margin:14px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
- h+=`<h3 style="margin:14px 0 8px">巨鲸地址榜</h3>
+   <div id="whale-feed"></div>
+   <div style="color:#8a94a6;font-size:12px;margin-top:6px">Whale Alert：${esc(w.whale_alert||'')} · Etherscan：${esc(w.etherscan||'')} · BTC 大额来自 mempool.space</div>`);
+ h+='<h3 style="margin:18px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
+ h+=`<h3 style="margin:18px 0 8px">巨鲸地址榜</h3>
   <div class="empty">未接入（需链上数据商 Key，如 Whale Alert 付费版/Nansen；不造数）</div>`;
- h+=`<h3 style="margin:14px 0 8px">深度解读</h3>
+ h+=`<h3 style="margin:18px 0 8px">深度解读</h3>
   <div style="color:#8a94a6;font-size:12.5px;line-height:1.9">
-  · 交易所净流出 = 巨鲸提币到冷钱包，偏吸筹；净流入 = 准备卖，偏派发（需 Whale Alert 标注）<br>
-  · 资金费率为正且多空比高 = 多头拥挤，追多风险大；费率转负 = 空头拥挤<br>
-  · 恐贪极低 + 稳定币供应增长 = 场外弹药充足，偏左侧机会<br>
-  · 假信号过滤：单笔大额但无后续跟随、或内部钱包互转，不算方向信号</div>`;
+  · 交易所转入 vs 转出：转入潜在抛压或抵押对冲；提币至冷钱包反映筹码锁定与吸筹意图<br>
+  · 稳定币增发 = 场外法币弹药补充；销毁 = 弹药撤离<br>
+  · OTC 大宗与做市商调仓：跨所搬砖、期权对冲或 ETF 申赎清算，不算方向信号<br>
+  · 资金费率为正且多空比高 = 多头拥挤；费率转负 = 空头拥挤</div>`;
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
- h+=`<h3 style="margin:14px 0 8px">预警规则</h3>
+ h+=`<h3 style="margin:18px 0 8px">预警规则</h3>
   <div class="row" style="gap:8px;flex-wrap:wrap">
    <input id="rule-name" placeholder="规则名称" style="flex:1">
    <select id="rule-coin"><option value="">全部币种</option><option>BTC</option>
@@ -1030,13 +1074,12 @@ async function loadMarket(){
    <input id="rule-usd" type="number" placeholder="金额阈值 USD" style="flex:1">
    <button class="btn ghost small" onclick="addWhaleRule()">添加并启用</button></div>
   <div id="rule-list">${rules.map((r,i)=>
-   `<div style="margin-top:6px">≥ ${fmtUsd(r.usd)} 巨鲸异动时弹窗
+   `<div style="margin-top:6px">${esc(r.name||'规则')}：${esc(r.coin||'全部')} ≥ ${fmtUsd(r.usd)} 时弹窗
     <button class="btn ghost small" onclick="delWhaleRule(${i})">删除</button></div>`).join('')
    ||'<div class="empty">暂无规则</div>'}</div>`;
- const items=(d.whales&&d.whales.items)||[];
- rules.forEach(r=>{const hit=items.find(i=>i.usd>=r.usd);
+ rules.forEach(r=>{const hit=(w.items||[]).find(i=>i.usd>=r.usd&&(!r.coin||i.chain==r.coin));
   if(hit)toast('⚠ 巨鲸预警：'+hit.chain+' '+fmtUsd(hit.usd));});
- h+=`<h3 style="margin:14px 0 8px">API 接入与限频</h3>
+ h+=`<h3 style="margin:18px 0 8px">API 接入与限频</h3>
   <table class="kv">${(d.api_status||[]).map(a=>
    `<tr><td>${esc(a.name)}</td>
     <td><span class="tag ${a.key?'good':'bad'}">${a.key?'已接入':'未填 Key'}</span></td>
@@ -1045,8 +1088,7 @@ async function loadMarket(){
 function renderWhaleFeed(){
  const el=$('whale-feed');if(!el)return;
  const coin=($('wf-coin')||{}).value||'',min=+((($('wf-min')||{}).value)||0);
- const items=(window._whaleItems||[]).filter(i=>
-  (!coin||i.chain==coin)&&i.usd>=min);
+ const items=(window._whaleItems||[]).filter(i=>(!coin||i.chain==coin)&&i.usd>=min);
  const cnt=$('wf-count');if(cnt)cnt.textContent='共 '+items.length+' 条';
  el.innerHTML=items.length?`<table class="kv">
   <tr><td>资产/数量</td><td>估值</td><td>发送方 → 接收方</td><td>详情</td></tr>`+
@@ -1056,6 +1098,7 @@ function renderWhaleFeed(){
    <td style="color:#8a94a6">${i.from?esc(i.from)+' → '+esc(i.to):esc(i.source)}</td>
    <td style="color:#8a94a6">${esc((i.txid||'').slice(0,12))}…</td></tr>`).join('')
   +'</table>':'<div class="empty">当前无达到阈值的大额交易</div>';}
+
 function addWhaleRule(){
  const usd=+$('rule-usd').value;if(!usd){toast('先填金额阈值');return;}
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
