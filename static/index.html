@@ -970,6 +970,15 @@ async function loadMarket(){
  $('market-at').textContent='更新于 '+ago(d.at);toast('✓ 市场风向已更新');
  const err=x=>x&&x.error?`<div class="empty">${esc(x.error)}</div>`:null;
  let h='';
+ const v=d.verdict||{};
+ h+=`<h3 style="margin:14px 0 8px">总览研判</h3>
+  <div class="stats">
+   <div class="stat"><div class="t">巨鲸吸筹强度指数</div>
+    <div class="v">${v.score??'—'}<span style="font-size:14px;color:#8a94a6"> / 100</span></div>
+    <div class="d">${esc(v.label||'')}</div></div>
+   <div class="stat"><div class="t">巨鲸异动</div><div class="v">${v.whale_count??0} 笔</div>
+    <div class="d">最大单笔 ${fmtUsd(v.whale_max)}</div></div></div>
+  <div style="color:#8a94a6;font-size:12.5px">为什么这么判：${(v.reasons||[]).map(esc).join('；')||'数据不足'}</div>`;
  const m=d.macro;
  h+='<h3 style="margin:14px 0 8px">宏观资金</h3>'+(err(m)||
   `<div class="stats">
@@ -994,7 +1003,41 @@ async function loadMarket(){
     <td style="color:#8a94a6">${esc((i.txid||'').slice(0,12))}…</td></tr>`).join('')}</table>`
    :'<div class="empty">当前无达到阈值的大额交易</div>'));
  h+='<h3 style="margin:14px 0 8px">ETF 资金流</h3>'+(err(d.etf)||'');
+ h+=`<h3 style="margin:14px 0 8px">巨鲸地址榜</h3>
+  <div class="empty">未接入（需链上数据商 Key，如 Whale Alert 付费版/Nansen；不造数）</div>`;
+ h+=`<h3 style="margin:14px 0 8px">深度解读</h3>
+  <div style="color:#8a94a6;font-size:12.5px;line-height:1.9">
+  · 交易所净流出 = 巨鲸提币到冷钱包，偏吸筹；净流入 = 准备卖，偏派发（需 Whale Alert 标注）<br>
+  · 资金费率为正且多空比高 = 多头拥挤，追多风险大；费率转负 = 空头拥挤<br>
+  · 恐贪极低 + 稳定币供应增长 = 场外弹药充足，偏左侧机会<br>
+  · 假信号过滤：单笔大额但无后续跟随、或内部钱包互转，不算方向信号</div>`;
+ const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
+ h+=`<h3 style="margin:14px 0 8px">预警规则</h3>
+  <div class="row" style="gap:8px">
+   <input id="rule-usd" type="number" placeholder="金额阈值 USD" style="flex:1">
+   <button class="btn ghost small" onclick="addWhaleRule()">添加规则</button></div>
+  <div id="rule-list">${rules.map((r,i)=>
+   `<div style="margin-top:6px">≥ ${fmtUsd(r.usd)} 巨鲸异动时弹窗
+    <button class="btn ghost small" onclick="delWhaleRule(${i})">删除</button></div>`).join('')
+   ||'<div class="empty">暂无规则</div>'}</div>`;
+ const items=(d.whales&&d.whales.items)||[];
+ rules.forEach(r=>{const hit=items.find(i=>i.usd>=r.usd);
+  if(hit)toast('⚠ 巨鲸预警：'+hit.chain+' '+fmtUsd(hit.usd));});
+ h+=`<h3 style="margin:14px 0 8px">API 接入与限频</h3>
+  <table class="kv">${(d.api_status||[]).map(a=>
+   `<tr><td>${esc(a.name)}</td>
+    <td><span class="tag ${a.key?'good':'bad'}">${a.key?'已接入':'未填 Key'}</span></td>
+    <td style="color:#8a94a6">${esc(a.rule)}</td></tr>`).join('')}</table>`;
  el.innerHTML=h;}
+function addWhaleRule(){
+ const usd=+$('rule-usd').value;if(!usd){toast('先填金额阈值');return;}
+ const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
+ rules.push({usd});localStorage.setItem('whaleRules',JSON.stringify(rules));
+ toast('✓ 预警规则已添加');loadMarket();}
+function delWhaleRule(i){
+ const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
+ rules.splice(i,1);localStorage.setItem('whaleRules',JSON.stringify(rules));
+ toast('规则已删除');loadMarket();}
 function initSettingsCollapse(){
  document.querySelectorAll('#view-settings .sec').forEach(sec=>{
   if(sec._collapseBound)return;sec._collapseBound=true;

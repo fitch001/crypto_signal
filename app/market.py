@@ -199,4 +199,59 @@ def snapshot(active=False):
             except Exception as e:
                 data[name] = {"error": str(e)[:120]}
     data["etf"] = {"error": "未接入（无稳定免费数据源，不造数）"}
+    data["verdict"] = _verdict(data)
+    data["api_status"] = _api_status(cfg)
     return data
+
+
+def _verdict(data):
+    """总览研判：由真实指标合成吸筹强度分（0-100）+ 理由，不造数。"""
+    score, reasons = 50.0, []
+    m = data.get("macro") or {}
+    dv = data.get("derivatives") or {}
+    w = data.get("whales") or {}
+    fg = (m.get("fear_greed") or {}).get("value")
+    if fg is not None:
+        score += (50 - fg) * 0.3
+        reasons.append(f"恐贪 {fg}（越恐惧越偏吸筹）")
+    for coin in ("BTC", "ETH"):
+        x = dv.get(coin) or {}
+        if x.get("funding") is not None:
+            score -= x["funding"] * 200
+            reasons.append(f"{coin} 资金费率 {x['funding']:.4f}%")
+        if x.get("ls_ratio"):
+            score -= (x["ls_ratio"] - 1) * 5
+            reasons.append(f"{coin} 多空比 {x['ls_ratio']:.2f}")
+    items = w.get("items") or []
+    inflow = sum(i["usd"] for i in items
+                 if i.get("to") and "未知" not in str(i["to"]))
+    outflow = sum(i["usd"] for i in items
+                  if i.get("from") and "未知" not in str(i["from"]))
+    if inflow or outflow:
+        score += 10 if outflow > inflow else -10
+        reasons.append(f"巨鲸交易所净{'流出（偏吸筹）' if outflow>inflow else '流入（偏派发）'}")
+    score = max(0, min(100, round(score)))
+    label = ("强力吸筹" if score >= 75 else "偏多吸筹" if score >= 60
+             else "中性" if score >= 40 else "派发抛压" if score >= 25
+             else "强力派发")
+    return {"score": score, "label": label, "reasons": reasons,
+            "whale_count": len(items),
+            "whale_max": max([i.get("usd") or 0 for i in items],
+                             default=0)}
+
+
+def _api_status(cfg):
+    reset_in = 86400 - (int(time.time()) % 86400)
+    return [
+        {"name": "CoinGecko", "key": bool(cfg.get("coingecko_key")),
+         "rule": "有 Key: 后台270s/前台60s; 无 Key: 30s"},
+        {"name": "Etherscan", "key": bool(cfg.get("etherscan_key")),
+         "rule": f"1次/秒 · 今日已用 {_eth_day[1]} 次 · UTC重置 "
+                 f"{reset_in // 3600}h{reset_in % 3600 // 60}m 后"},
+        {"name": "Mempool.space", "key": True,
+         "rule": f"REST {_mempool_backoff[0]:.0f}s/次 · 429指数退避"},
+        {"name": "OKX / DefiLlama / Alternative.me", "key": True,
+         "rule": "公开接口 60-300s 缓存"},
+        {"name": "Whale Alert", "key": bool(cfg.get("whale_alert_key")),
+         "rule": "填 Key 启用交易所流入/流出"},
+    ]
