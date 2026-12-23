@@ -3,7 +3,7 @@ import asyncio, time, hashlib, json, logging, os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from . import binance, chart, config, db, debate, feed, kol, llm, logclean, notify, state, tg
+from . import binance, chart, config, db, debate, easycoin, feed, kol, llm, logclean, notify, state, tg
 
 log = logging.getLogger("signal-app.main")
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -304,7 +304,11 @@ def _sync_recognizer():
 @app.get("/api/board")
 async def get_board():
     _sync_recognizer()
-    return {"signals": db.board(), "status": state.status}
+    sigs = db.board()
+    for sg in sigs:
+        sg["easycoin"] = easycoin.listed(sg.get("coin"))
+    return {"signals": sigs, "status": state.status,
+            "easycoin": easycoin.status()}
 
 
 @app.get("/static/lightweight-charts.js")

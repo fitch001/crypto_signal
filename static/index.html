@@ -1052,12 +1052,20 @@ function liveHtml(s){
  const more=evs.length>show.length
   ?`<div class="live-ev"><span class="lt">共 ${evs.length} 条动态，只显示最近 ${show.length} 条</span></div>`:'';
  return `<div class="live-events"><div class="lh">实盘动态</div>${more}${rows}</div>`;}
+async function easycoinAct(act){
+ await fetch('/api/easycoin/'+act,{method:'POST'}).catch(()=>{});
+ refresh();}
+function easycoinBadge(s){
+ if(!s.coin)return '';
+ if(s.easycoin===true)return '<span class="tag long" title="EasyCoin 已上架">EasyCoin ✓</span>';
+ if(s.easycoin===false)return '<span class="tag short" title="EasyCoin 未上架">EasyCoin ✗</span>';
+ return '<span class="tag src" title="EasyCoin 上架状态未知（数据未拉到）">EasyCoin ?</span>';}
 function card(s){
  const dir=s.direction=='long'?'<span class="tag long">做多</span>':s.direction=='short'?'<span class="tag short">做空</span>':'<span class="tag src">方向见原文</span>';
  const dist=typeof s.dist_pct=='number'&&isFinite(s.dist_pct)?`距入场 ${s.dist_pct>0?'+':''}${s.dist_pct.toFixed(2)}%`:'';
  const copyBtn=s.coin?`<button class="copybtn" title="复制币种名称" onclick="copyCoin('${esc(s.coin)}',this)">⧉</button>`:'';
  const sel=SELECTED.has(s.id);
- return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${stateBadge(s)}${liveBadge(s)}
+ return `<div class="card${sel?' selected':''}"><div class="top"><input type="checkbox" class="selbox" title="勾选后可批量删除" ${sel?'checked':''} onchange="toggleSelect('${s.id}',this)">${copyBtn}<span class="coin">${esc(s.coin||'币种见原文')}</span>${dir}${easycoinBadge(s)}${stateBadge(s)}${liveBadge(s)}
  <span class="tag src">${s.source=='tg'?'TG':s.source=='safextm'?'SafeXTM':'观潮'} · ${esc(s.source_name||'')}</span>
  <span class="time" title="消息时间">${fmtClock(s.signal_time)} · ${ago(s.signal_time)}</span></div>
  ${s.raw_text?`<div class="ctx">${esc(s.raw_text)}</div>`:''}
@@ -1164,6 +1172,12 @@ function renderOverview(){
    <td style="color:#8a94a6;width:180px">${st.last_seen?'心跳 '+ago(st.last_seen)+' · 已收 '+(st.received||0)+' 条':'等浏览器脚本心跳'}</td></tr>`
    +((st.recent||[]).slice(-5).reverse().map(r=>`<tr><td style="color:#8a94a6">↳ 最近处理</td>
    <td colspan="2" style="color:#8a94a6">${esc(r.result)} · ${esc(r.text)}</td></tr>`).join(''));})()
+ +(()=>{const ec=window.EASYCOIN||{};
+   return `<tr><td>EasyCoin 上架留档</td>
+   <td><span class="tag ${ec.count?'good':'bad'}">${ec.count?('已留档 '+ec.count+' 个币种'):'无留档'}</span>
+   <button class="btn ghost small" onclick="easycoinAct('refresh')">立即刷新</button>
+   <button class="btn ghost small" onclick="easycoinAct('clear')">清理留档</button></td>
+   <td style="color:#8a94a6;width:180px">${ec.updated_at?'更新于 '+ago(ec.updated_at)+'（24 小时自动刷新）':'下次查询时自动拉取'}</td></tr>`;})()
  +feedRows;
  const rec=STATUS.recognizer||{};
  const dg=STATUS.tg_diag||{};
@@ -1194,6 +1208,7 @@ async function refresh(){
  const d=await r.json();
  SIGNALS=Array.isArray(d.signals)?d.signals:[];
  STATUS=(d.status&&typeof d.status=='object')?d.status:{};
+ window.EASYCOIN=d.easycoin||{};
  const alive=new Set(SIGNALS.map(s=>s.id));
  for(const id of[...SELECTED])if(!alive.has(id))SELECTED.delete(id);
  $('cnt-all').textContent=SIGNALS.length;
