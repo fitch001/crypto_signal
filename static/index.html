@@ -920,7 +920,7 @@ form.settings label{color:#94a3b8}
       <div class="hint">端口/局域网开关改完需重启程序生效。</div>
       <label>日志保留天数</label><input id="log_retention_days" type="number" min="1" max="90">
       <div class="hint">程序启动时和每天自动清理超过保留天数的轮转日志（data/app.log.*），日志总占用上限 16MB；配置、数据库、登录会话不会被清理。</div>
-      <label></label><button class="btn" style="padding:10px" onclick="saveSettings()">保存设置</button>
+      <label></label><button class="btn" id="save-settings-btn" style="padding:10px" onclick="saveSettings()">保存设置</button>
       </form>
       </div>
     </section>
@@ -967,7 +967,7 @@ async function loadMarket(){
  const el=$('market-body');el.innerHTML='<div class="empty">拉取真实数据中…</div>';
  let d;try{d=await(await fetch('/api/market')).json();}
  catch(e){el.innerHTML='<div class="empty">拉取失败：'+esc(e.message)+'</div>';return;}
- $('market-at').textContent='更新于 '+ago(d.at);
+ $('market-at').textContent='更新于 '+ago(d.at);toast('✓ 市场风向已更新');
  const err=x=>x&&x.error?`<div class="empty">${esc(x.error)}</div>`:null;
  let h='';
  const m=d.macro;
@@ -1006,7 +1006,9 @@ function initSettingsCollapse(){
    sec.innerHTML=(closed?'▾ ':'▸ ')+sec.innerHTML.slice(2);
    let el=sec.nextElementSibling;
    while(el&&!el.classList.contains('sec')){
-    el.style.display=closed?'':'none';el=el.nextElementSibling;}};});}
+    if(!el.querySelector||!el.querySelector('#save-settings-btn'))
+     el.style.display=closed?'':'none';
+    el=el.nextElementSibling;}};});}
 function show(v){VIEW=v;
  document.querySelectorAll('#sidebar nav a').forEach(a=>a.classList.toggle('on',a.dataset.view==v));
  $('pagetitle').textContent=TITLES[v];
@@ -1119,7 +1121,9 @@ function liveHtml(s){
   ?`<div class="live-ev"><span class="lt">共 ${evs.length} 条动态，只显示最近 ${show.length} 条</span></div>`:'';
  return `<div class="live-events"><div class="lh">实盘动态</div>${more}${rows}</div>`;}
 async function easycoinAct(act){
+ toast(act=='refresh'?'EasyCoin 留档刷新中…':'清理留档中…');
  await fetch('/api/easycoin/'+act,{method:'POST'}).catch(()=>{});
+ toast(act=='refresh'?'✓ EasyCoin 留档已刷新':'✓ 留档已清理，下次查询自动重拉');
  refresh();}
 function easycoinBadge(s){
  if(!s.coin)return '';
@@ -1328,7 +1332,8 @@ async function manualRefresh(){
  }catch(e){toast('刷新失败：'+e);$('refresh-note').textContent='';}
  b.disabled=false;b.textContent='立刻刷新';}
 async function dismiss(id){SELECTED.delete(id);
- await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});refresh();}
+ await fetch('/api/dismiss/'+encodeURIComponent(id),{method:'POST'});
+ toast('已移除');refresh();}
 async function removeInfeasible(){
  const n=SIGNALS.filter(s=>verdictOf(s)=='不可行').length;
  if(!n){toast('当前看板没有结论为「不可行」的信号');return;}
@@ -1450,8 +1455,23 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.coingecko_key=$('coingecko_key').value;
  o.etherscan_key=$('etherscan_key').value;
  o.debate_models=dbCollectRoles();return o;}
-async function saveSettings(){await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
- $('msg').textContent='已保存。连接状态见顶部状态条。';refresh();}
+async function saveSettings(){
+ const btn=$('save-settings-btn');
+ if(btn){btn.disabled=true;btn.textContent='保存中…';}
+ try{
+  const r=await fetch('/api/settings',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  $('msg').textContent='已保存。连接状态见顶部状态条。';
+  toast('✓ 设置已保存');
+  if(btn)btn.textContent='✓ 已保存';
+  refresh();
+ }catch(e){
+  toast('保存失败：'+e.message);
+  if(btn)btn.textContent='保存设置';
+ }
+ if(btn)setTimeout(()=>{btn.disabled=false;
+  if(btn.textContent=='✓ 已保存')btn.textContent='保存设置';},1600);}
 async function tgSendCode(){await saveSettings();const r=await(await fetch('/api/tg/send_code',{method:'POST'})).json();
  $('msg').textContent=r.already?'TG 已登录':r.sent?'验证码已发送到你的 Telegram':('失败：'+(r.error||''));}
 async function tgSignIn(){const r=await(await fetch('/api/tg/sign_in',{method:'POST',headers:{'Content-Type':'application/json'},
