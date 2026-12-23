@@ -1,138 +1,195 @@
-"""市场风向数据聚合（全真实数据，无模拟）。
+"""市场风向数据聚合（全真实数据，无模拟）+ 限频调度。
 
-- 衍生品拥挤度：OKX 公开接口（资金费率/持仓量/多空账户比），BTC/ETH
-- 宏观资金：DefiLlama 稳定币供应、Alternative.me 恐贪、CoinGecko 全球市值
-- 巨鲸流：mempool.space 大额 BTC 交易（免费）+ Whale Alert（设置页填 Key 后启用）
-- ETF 资金流：无稳定免费源，明确标未接入，不造数
-结果缓存 market_refresh_sec 秒（设置页可调），单模块失败只标该模块。
+限频规则（用户定）：
+- CoinGecko：所有币种打包一次调用；有 Demo Key 时 270 秒拉一次
+  （月约 9600 次，利用率 96%），前台看页面时加速 60 秒/次，
+  切后台退回 270 秒；无 Key 公开模式 30 秒/次。
+- Etherscan 免费版：持续 1 次/秒（日约 86400 次，利用率 86.4%），
+  留缓冲给手动查询/重试；UTC 00:00 重置倒计时展示。
+- Mempool.space：REST 20 秒/次，HTTP 429 指数退避（翻倍，最长 5 分钟）。
+- 衍生品 OKX、稳定币 DefiLlama、恐贪：60 秒缓存。
+- ETF 资金流：无稳定免费源，明确标未接入，不造数。
 """
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 import httpx
 
 from . import config
 
-_lock = threading.Lock()
-_cache = {"at": 0, "data": None}
 UA = {"User-Agent": "Mozilla/5.0"}
+_src = {}          # name -> {at, data}
+_src_lock = threading.Lock()
+_eth_last = [0.0]  # Etherscan 1 次/秒
+_eth_day = ["", 0]  # [UTC日期, 当日次数]
+_mempool_backoff = [20.0]
 
 
 def _get(url, **kw):
-    r = httpx.get(url, timeout=15, headers=UA, follow_redirects=True, **kw)
+    kw.setdefault("headers", UA)
+    r = httpx.get(url, timeout=15, follow_redirects=True, **kw)
     r.raise_for_status()
     return r.json()
 
 
+def _cached(name, ttl, fn):
+    now = time.time()
+    with _src_lock:
+        hit = _src.get(name)
+        if hit and now - hit["at"] < ttl:
+            return hit["data"]
+    data = fn()
+    with _src_lock:
+        _src[name] = {"at": time.time(), "data": data}
+    return data
+
+
 def _derivatives():
-    out = {}
-    for coin in ("BTC", "ETH"):
-        d = {}
-        fr = _get("https://www.okx.com/api/v5/public/funding-rate",
-                  params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
-        d["funding"] = float(fr["fundingRate"]) * 100
-        oi = _get("https://www.okx.com/api/v5/public/open-interest",
-                  params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
-        d["oi_usd"] = float(oi.get("oiUsd") or 0)
-        ls = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
-                  "long-short-account-ratio",
-                  params={"ccy": coin, "period": "1H"})["data"]
-        d["ls_ratio"] = float(ls[0][1]) if ls else None
-        out[coin] = d
+    def fetch():
+        out = {}
+        for coin in ("BTC", "ETH"):
+            d = {}
+            fr = _get("https://www.okx.com/api/v5/public/funding-rate",
+                      params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
+            d["funding"] = float(fr["fundingRate"]) * 100
+            oi = _get("https://www.okx.com/api/v5/public/open-interest",
+                      params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
+            d["oi_usd"] = float(oi.get("oiUsd") or 0)
+            ls = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                      "long-short-account-ratio",
+                      params={"ccy": coin, "period": "1H"})["data"]
+            d["ls_ratio"] = float(ls[0][1]) if ls else None
+            out[coin] = d
+        return out
+    return _cached("derivatives", 60, fetch)
+
+
+def _macro(cfg, active):
+    def cg():
+        key = (cfg.get("coingecko_key") or "").strip()
+        g = _get("https://api.coingecko.com/api/v3/global",
+                 headers={**UA, **({"x-cg-demo-api-key": key}
+                                   if key else {})})["data"]
+        return {"mcap": g["total_market_cap"]["usd"],
+                "mcap_change_24h":
+                g["market_cap_change_percentage_24h_usd"],
+                "btc_dominance": g["market_cap_percentage"]["btc"]}
+    key = (cfg.get("coingecko_key") or "").strip()
+    cg_ttl = (60 if active else 270) if key else 30
+    out = dict(_cached("coingecko", cg_ttl, cg))
+    out["cg_ttl"] = cg_ttl
+
+    def stable_fear():
+        st = _get("https://stablecoins.llama.fi/stablecoins"
+                  "?includePrices=false")["peggedAssets"]
+        total = sum((a.get("circulating") or {}).get("peggedUSD") or 0
+                    for a in st)
+        top = [{"symbol": a["symbol"],
+                "cap": (a.get("circulating") or {}).get("peggedUSD") or 0}
+               for a in sorted(st, key=lambda a: -(
+                   (a.get("circulating") or {}).get("peggedUSD") or 0))[:5]]
+        fg = _get("https://api.alternative.me/fng/?limit=1")["data"][0]
+        return {"stable_total": total, "stable_top": top,
+                "fear_greed": {"value": int(fg["value"]),
+                               "label": fg["value_classification"]}}
+    out.update(_cached("stable_fear", 300, stable_fear))
     return out
 
 
-def _macro(cfg):
-    out = {}
-    st = _get("https://stablecoins.llama.fi/stablecoins"
-              "?includePrices=false")["peggedAssets"]
-    total = sum((a.get("circulating") or {}).get("peggedUSD") or 0
-                for a in st)
-    out["stable_total"] = total
-    out["stable_top"] = [
-        {"symbol": a["symbol"],
-         "cap": (a.get("circulating") or {}).get("peggedUSD") or 0}
-        for a in sorted(st, key=lambda a: -(
-            (a.get("circulating") or {}).get("peggedUSD") or 0))[:5]]
-    fg = _get("https://api.alternative.me/fng/?limit=1")["data"][0]
-    out["fear_greed"] = {"value": int(fg["value"]),
-                         "label": fg["value_classification"]}
-    cg_key = (cfg.get("coingecko_key") or "").strip()
-    g = _get("https://api.coingecko.com/api/v3/global",
-             headers={**UA, **({"x-cg-demo-api-key": cg_key}
-                               if cg_key else {})})["data"]
-    out["mcap"] = g["total_market_cap"]["usd"]
-    out["mcap_change_24h"] = g["market_cap_change_percentage_24h_usd"]
-    out["btc_dominance"] = g["market_cap_percentage"]["btc"]
-    return out
+def _mempool_whales(min_usd):
+    def fetch():
+        try:
+            price = _get("https://mempool.space/api/v1/prices")["USD"]
+            txs = _get("https://mempool.space/api/mempool/recent")
+            _mempool_backoff[0] = 20.0
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                _mempool_backoff[0] = min(300.0, _mempool_backoff[0] * 2)
+            raise
+        items = []
+        for tx in txs:
+            btc = (tx.get("value") or 0) / 1e8
+            if btc * price >= min_usd:
+                items.append({"chain": "BTC", "amount": btc,
+                              "usd": btc * price, "txid": tx["txid"],
+                              "source": "mempool.space"})
+        return items
+    return _cached("mempool", _mempool_backoff[0], fetch)
+
+
+def _etherscan_whales(cfg, min_usd):
+    key = (cfg.get("etherscan_key") or "").strip()
+    if not key:
+        return [], "未接入（设置页填 Etherscan Key 后启用 ETH/USDT 大额）"
+    # 1 次/秒限频 + 当日计数（UTC 00:00 重置）
+    wait = 1.0 - (time.time() - _eth_last[0])
+    if wait > 0:
+        time.sleep(wait)
+    _eth_last[0] = time.time()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _eth_day[0] != today:
+        _eth_day[0], _eth_day[1] = today, 0
+    _eth_day[1] += 1
+    reset_in = 86400 - (int(time.time()) % 86400)
+    try:
+        d = _get("https://api.etherscan.io/v2/api",
+                 params={"chainid": 1, "module": "account",
+                         "action": "tokentx",
+                         "contractaddress":
+                         "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+                         "page": 1, "offset": 100, "sort": "desc",
+                         "apikey": key})
+        items = []
+        for t in d.get("result") or []:
+            usd = int(t.get("value") or 0) / 1e6
+            if usd >= min_usd:
+                items.append({"chain": "USDT", "amount": usd, "usd": usd,
+                              "txid": t.get("hash"), "source": "Etherscan",
+                              "time": int(t.get("timeStamp") or 0)})
+        return items, (f"已接入 · 今日已用 {_eth_day[1]} 次 · "
+                       f"UTC 00:00 重置（{reset_in // 3600}h"
+                       f"{reset_in % 3600 // 60}m 后）")
+    except Exception as e:
+        return [], f"拉取失败：{str(e)[:80]}"
 
 
 def _whales(cfg):
     min_usd = float(cfg.get("whale_min_usd") or 1000000)
-    items = []
-    # BTC 大额交易（mempool.space，免费）
-    price = _get("https://mempool.space/api/v1/prices")["USD"]
-    for tx in _get("https://mempool.space/api/mempool/recent"):
-        btc = (tx.get("value") or 0) / 1e8
-        usd = btc * price
-        if usd >= min_usd:
-            items.append({"chain": "BTC", "amount": btc, "usd": usd,
-                          "txid": tx["txid"], "source": "mempool.space"})
-    # Whale Alert（填 Key 后启用，含交易所流入/流出标注）
+    items = list(_mempool_whales(min_usd))
+    eth_items, etherscan = _etherscan_whales(cfg, min_usd)
+    items += eth_items
     key = (cfg.get("whale_alert_key") or "").strip()
     whale_alert = "未接入（设置页填 Whale Alert Key 后启用）"
     if key:
-        try:
+        def fetch_wa():
             d = _get("https://api.whale-alert.io/v1/transactions",
                      params={"api_key": key, "min_value": int(min_usd),
                              "limit": 30})
-            for t in d.get("transactions") or []:
-                items.append({
-                    "chain": (t.get("symbol") or "").upper(),
-                    "amount": t.get("amount"), "usd": t.get("amount_usd"),
-                    "txid": t.get("hash"), "source": "Whale Alert",
-                    "from": (t.get("from") or {}).get("owner") or "未知钱包",
-                    "to": (t.get("to") or {}).get("owner") or "未知钱包",
-                    "time": t.get("timestamp")})
+            return [{"chain": (t.get("symbol") or "").upper(),
+                     "amount": t.get("amount"), "usd": t.get("amount_usd"),
+                     "txid": t.get("hash"), "source": "Whale Alert",
+                     "from": (t.get("from") or {}).get("owner") or "未知钱包",
+                     "to": (t.get("to") or {}).get("owner") or "未知钱包",
+                     "time": t.get("timestamp")}
+                    for t in d.get("transactions") or []]
+        try:
+            items += _cached("whale_alert", 120, fetch_wa)
             whale_alert = "已接入"
         except Exception as e:
             whale_alert = f"拉取失败：{str(e)[:80]}"
-    eth_key = (cfg.get("etherscan_key") or "").strip()
-    etherscan = "未接入（设置页填 Etherscan Key 后启用 ETH/USDT 大额）"
-    if eth_key:
-        try:
-            d = _get("https://api.etherscan.io/v2/api",
-                     params={"chainid": 1, "module": "account",
-                             "action": "tokentx",
-                             "contractaddress":
-                             "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-                             "page": 1, "offset": 100, "sort": "desc",
-                             "apikey": eth_key})
-            for t in d.get("result") or []:
-                usd = int(t.get("value") or 0) / 1e6
-                if usd >= min_usd:
-                    items.append({"chain": "USDT", "amount": usd,
-                                  "usd": usd, "txid": t.get("hash"),
-                                  "source": "Etherscan",
-                                  "time": int(t.get("timeStamp") or 0)})
-            etherscan = "已接入"
-        except Exception as e:
-            etherscan = f"拉取失败：{str(e)[:80]}"
     items.sort(key=lambda x: -(x.get("usd") or 0))
     return {"items": items[:30], "min_usd": min_usd,
-            "whale_alert": whale_alert, "etherscan": etherscan}
+            "whale_alert": whale_alert, "etherscan": etherscan,
+            "mempool_interval": _mempool_backoff[0]}
 
 
-def snapshot(force=False):
+def snapshot(active=False):
     cfg = config.load()
-    ttl = max(15, int(cfg.get("market_refresh_sec") or 60))
-    with _lock:
-        if not force and _cache["data"] and \
-                time.time() - _cache["at"] < ttl:
-            return _cache["data"]
     data = {"at": time.time()}
-    from concurrent.futures import ThreadPoolExecutor
-    jobs = {"derivatives": _derivatives, "macro": lambda: _macro(cfg),
+    jobs = {"derivatives": _derivatives,
+            "macro": lambda: _macro(cfg, active),
             "whales": lambda: _whales(cfg)}
     with ThreadPoolExecutor(max_workers=3) as ex:
         futs = {n: ex.submit(fn) for n, fn in jobs.items()}
@@ -142,7 +199,4 @@ def snapshot(force=False):
             except Exception as e:
                 data[name] = {"error": str(e)[:120]}
     data["etf"] = {"error": "未接入（无稳定免费数据源，不造数）"}
-    with _lock:
-        _cache["at"] = time.time()
-        _cache["data"] = data
     return data

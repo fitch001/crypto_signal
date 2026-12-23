@@ -409,7 +409,7 @@ async def dismiss_infeasible():
 @app.get("/api/market")
 async def get_market():
     import asyncio
-    return await asyncio.to_thread(market.snapshot)
+    return await asyncio.to_thread(market.snapshot, True)
 
 
 @app.post("/api/easycoin/refresh")
