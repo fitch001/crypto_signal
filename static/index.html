@@ -2161,11 +2161,21 @@ function renderLegend(){
 function drawSignalLines(){
  const cs=CHART.series.cs;if(!cs)return;
  CHART.lines.forEach(l=>{try{cs.removePriceLine(l);}catch(e){}});
- CHART.lines=[];
+ (CHART.raySeries||[]).forEach(sr=>{try{CHART.chart.removeSeries(sr);}catch(e){}});
+ CHART.lines=[];CHART.raySeries=[];
  const s=CHART.signal;if(!s)return;
+ const cd=CHART.candles||[];
+ const t0=s.signal_time?Math.floor(s.signal_time):(cd[0]&&cd[0].time);
+ const t1=cd.length?cd[cd.length-1].time+86400*30:t0+86400;
  const add=(price,color,title)=>{if(price==null||!isFinite(price))return;
+  /* 射线: 从信号时刻出发向右延伸, 不再是全宽直线 */
+  try{const sr=CHART.chart.addSeries(LightweightCharts.LineSeries,{
+   color,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,
+   priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+   sr.setData([{time:t0,value:+price},{time:t1,value:+price}]);
+   CHART.raySeries.push(sr);}catch(e){}
   CHART.lines.push(cs.createPriceLine({price:+price,color,lineWidth:1,
-   lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,
+   lineVisible:false,axisLabelVisible:true,
    title:title+' '+fmtPrice(+price)}));};
  (s.entry||[]).forEach((p,i)=>add(p,'#4da3ff','入场'+(s.entry.length>1?(i+1):'')));
  add(s.sl,'#f6465d','止损');
