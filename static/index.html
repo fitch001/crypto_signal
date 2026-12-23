@@ -1698,7 +1698,11 @@ function ensureChart(){
   if(CHART.rsiChart)try{CHART.rsiChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   if(CHART.macdChart)try{CHART.macdChart.timeScale().setVisibleLogicalRange(range);}catch(e){}
   CHART._syncing=false;});
- chart.subscribeCrosshairMove(param=>syncCrosshair(param,true));
+ chart.subscribeCrosshairMove(param=>{syncCrosshair(param,true);
+  if(param&&param.time!=null){
+   const idx=CHART.candles.findIndex(c=>c.time===param.time);
+   if(idx>=0&&idx!==CHART._hoverIdx){CHART._hoverIdx=idx;renderLegend(idx);}
+  }else if(CHART._hoverIdx!=null){CHART._hoverIdx=null;renderLegend();}});
  applyStudyVisibility();
  box.addEventListener('mouseenter',()=>{
   try{CHART.series.cs.priceScale().setAutoScale(false);}catch(e){}});
@@ -2155,13 +2159,20 @@ function updateLastPoint(){
   pt(D.dif,macd.dif[i]);pt(D.dea,macd.dea[i]);
   renderMacdLegend();}
  renderLegend();}
-function renderLegend(){
+function renderLegend(hoverIdx){
  const el=$('chart-legend');if(!el)return;
  const cd=CHART.candles,ind=CHART._ind,st=studyState();
  if(!cd.length||!ind){el.innerHTML='';return;}
- const last=cd[cd.length-1],i=cd.length-1;
+ const i=(hoverIdx!=null&&cd[hoverIdx])?hoverIdx:cd.length-1;
+ const last=cd[i];
+ const chg=last.open?((last.close-last.open)/last.open*100):0;
+ const dt=new Date(last.time*1000);
+ const tstr=String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0')
+  +' '+String(dt.getHours()).padStart(2,'0')+':'+String(dt.getMinutes()).padStart(2,'0');
  let html=`<b>${esc(CHART.coin)}/USDT 永续 · ${CHART.interval} · ${esc(CHART.source)}</b>`+
-  `　开 ${fmtPrice(last.open)} 高 ${fmtPrice(last.high)} 低 ${fmtPrice(last.low)} 收 ${fmtPrice(last.close)}<br>`;
+  `　${tstr} 开 ${fmtPrice(last.open)} 高 ${fmtPrice(last.high)} 低 ${fmtPrice(last.low)} 收 ${fmtPrice(last.close)}`+
+  ` <span style="color:${chg>=0?'#2ebd85':'#f6465d'}">${chg>=0?'+':''}${chg.toFixed(2)}%</span>`+
+  (last.volume!=null?` 量 ${fmtPrice(last.volume)}`:'')+`<br>`;
  if(studyOn(st,'atr')&&ind.A.atr[i]!=null)
   html+=`<span class="dot" style="background:#78a0ff"></span>ATR通道 上 ${fmtPrice(ind.A.up[i])} 中 ${fmtPrice(ind.A.mid[i])} 下 ${fmtPrice(ind.A.lo[i])} · ATR ${fmtPrice(ind.A.atr[i])}　`;
  if(studyOn(st,'bb')&&ind.B&&ind.B.mid[i]!=null)
@@ -2171,9 +2182,9 @@ function renderLegend(){
  if(studyOn(st,'ema144'))
   html+=`<span class="dot" style="background:#b07fe8"></span>EMA144 ${fmtPrice(ind.e144[i])}`;
  el.innerHTML=html;
- const lp=$('chart-last');
- if(lp){lp.textContent=fmtPrice(last.close);
-  lp.style.color=last.close>=last.open?'#2ebd85':'#f6465d';}
+ const lp=$('chart-last'),latest=cd[cd.length-1];
+ if(lp){lp.textContent=fmtPrice(latest.close);
+  lp.style.color=latest.close>=latest.open?'#2ebd85':'#f6465d';}
  const ls=$('chart-last-src');
  if(ls){const bm=((STATUS.feeds||{})['币安']||{}).mode;ls.textContent=CHART.source+'现价 · '+(CHART.source=='币安'&&bm=='rest'?'REST 1秒轮询':CHART.source=='币安'&&bm=='spot'?'币安现货流逐秒':'行情流逐秒实时');}}
 function drawSignalLines(){
