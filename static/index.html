@@ -2165,14 +2165,17 @@ function drawSignalLines(){
  CHART.lines=[];CHART.raySeries=[];
  const s=CHART.signal;if(!s)return;
  const cd=CHART.candles||[];
- const t0=s.signal_time?Math.floor(s.signal_time):(cd[0]&&cd[0].time);
- const t1=cd.length?cd[cd.length-1].time+86400*30:t0+86400;
+ let t0=s.signal_time?Math.floor(s.signal_time):(cd[0]&&cd[0].time);
+ /* 对齐到信号时刻所在 K 线, 否则线条时间点不在时间轴上画不出来 */
+ const snap=cd.find(c=>c.time>=t0);if(snap)t0=snap.time;
+ else if(cd.length)t0=cd[cd.length-1].time;
+ const t1=cd.length?cd[cd.length-1].time:t0+86400;
  const add=(price,color,title)=>{if(price==null||!isFinite(price))return;
   /* 射线: 从信号时刻出发向右延伸, 不再是全宽直线 */
   try{const sr=CHART.chart.addSeries(LightweightCharts.LineSeries,{
-   color,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,
+   color,lineWidth:2,lineStyle:LightweightCharts.LineStyle.Solid,
    priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-   sr.setData([{time:t0,value:+price},{time:t1,value:+price}]);
+   sr.setData(cd.filter(c=>c.time>=t0).map(c=>({time:c.time,value:+price})));
    try{LightweightCharts.createSeriesMarkers(sr,[{time:t0,
     position:'inBar',shape:'circle',color,size:1}]);}catch(e){}
    CHART.raySeries.push(sr);}catch(e){}
@@ -2224,8 +2227,13 @@ async function loadChart(silent){
     const ps=sr.priceScale();
     if(ps.setAutoScale)ps.setAutoScale(true);}catch(e){}});}
   if(keepRange)CHART.chart.timeScale().setVisibleLogicalRange(keepRange);
-  else CHART.chart.timeScale().setVisibleLogicalRange(
-   {from:Math.max(0,CHART.candles.length-150),to:CHART.candles.length+4});
+  else{let from=Math.max(0,CHART.candles.length-150);
+   if(CHART.signal&&CHART.signal.signal_time){
+    const idx=CHART.candles.findIndex(c=>c.time>=CHART.signal.signal_time);
+    if(idx>=0)from=Math.max(0,Math.min(idx-40,
+     CHART.candles.length-60));}
+   CHART.chart.timeScale().setVisibleLogicalRange(
+    {from,to:CHART.candles.length+4});}
   syncRsiRange();
   CHART.lastLoad=Date.now();
   chartHint(fallbackHint,false,!!fallbackHint);
