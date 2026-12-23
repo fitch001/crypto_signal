@@ -2175,9 +2175,12 @@ function drawSignalLines(){
   try{const sr=CHART.chart.addSeries(LightweightCharts.LineSeries,{
    color,lineWidth:2,lineStyle:LightweightCharts.LineStyle.Solid,
    priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-   sr.setData(cd.filter(c=>c.time>=t0).map(c=>({time:c.time,value:+price})));
-   try{LightweightCharts.createSeriesMarkers(sr,[{time:t0,
-    position:'inBar',shape:'circle',color,size:1}]);}catch(e){}
+   const pts=cd.filter(c=>c.time>=t0).map(c=>({time:c.time,value:+price}));
+   /* 向右拉满: 未来时间点延伸到右边缘 */
+   const step=cd.length>1?cd[cd.length-1].time-cd[cd.length-2].time:900;
+   const lastT=cd.length?cd[cd.length-1].time:t0;
+   for(let i=1;i<=300;i++)pts.push({time:lastT+step*i,value:+price});
+   sr.setData(pts);
    CHART.raySeries.push(sr);}catch(e){}
   CHART.lines.push(cs.createPriceLine({price:+price,color,lineWidth:1,
    lineVisible:false,axisLabelVisible:true,
