@@ -19,8 +19,6 @@ FILE = os.path.join(DATA, "easycoin.json")
 URLS = [
     # 合约交易对（baseCurrency 全量）
     "https://www.easycoin.io/mapi/trade/public/v1/market/dynamic_symbol",
-    # 现货交易对
-    "https://www.easycoin.io/mapi/spot/public/v1/quote/market/tickers",
 ]
 TTL = 24 * 3600
 _lock = threading.Lock()
