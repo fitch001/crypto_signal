@@ -293,7 +293,8 @@ async def login(request: Request):
 
 @app.get("/")
 async def index():
-    return FileResponse(os.path.join(STATIC, "index.html"))
+    return FileResponse(os.path.join(STATIC, "index.html"),
+                        headers={"Cache-Control": "no-cache"})
 
 
 def _sync_recognizer():
