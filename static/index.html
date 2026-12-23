@@ -1984,6 +1984,9 @@ function ensureRsiChart(){
  initYZoom(box,()=>CHART.rsiSeries.rsi);
  return true;}
 function syncCrosshair(param,fromMain){
+ /* 只响应真实鼠标事件: tick 刷数据/程序设置都会重发十字线事件,
+    跟着同步会主副图互相拽着乱跳 */
+ if(param&&!param.sourceEvent)return;
  if(CHART._crossSyncing)return; /* 防主副图互相拽十字线回环乱跳 */
  if(Date.now()-(CHART._crossSetAt||0)<80)return; /* 程序设置的回声事件 */
  const target=fromMain?CHART.rsiChart:CHART.chart;
