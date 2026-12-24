@@ -232,7 +232,12 @@ def snapshot(active=True, tf="1h"):
             try:
                 data[name] = fut.result(timeout=30)
             except Exception as e:
-                data[name] = {"error": str(e)[:120]}
+                if name == "whales":
+                    data[name] = {"items": [], "min_usd": float(
+                        cfg.get("whale_min_usd") or 1000000),
+                        "error": str(e)[:120]}
+                else:
+                    data[name] = {"error": str(e)[:120]}
     data["etf"] = {"error": "未接入（无稳定免费数据源，不造数）"}
     w = data.get("whales") or {}
     inflow = outflow = 0.0

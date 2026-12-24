@@ -200,6 +200,10 @@
         </div>
       </div>
 
+      <div class="ws-card" style="margin-top:12px;">
+        <div class="ws-card-title">ETF 资金流（美股收盘后日更，非实时）</div>
+        <div class="ws-muted" style="font-size:13px;">${(d.etf && d.etf.error) || "暂未接入"}</div>
+      </div>
       <div class="ws-grid-4">
         ${factors
           .map(
@@ -328,6 +332,42 @@
     drawList();
   }
 
+  function renderLeaderboard(container) {
+    const items = filteredWhales();
+    const agg = new Map();
+    for (const it of items) {
+      for (const [label, cat] of [[it.from_label || it.from, it.from_category],
+                                  [it.to_label || it.to, it.to_category]]) {
+        if (!label) continue;
+        const cur = agg.get(label) || { label, cat: cat || "unknown", n: 0, usd: 0 };
+        cur.n += 1; cur.usd += Number(it.usd || 0);
+        agg.set(label, cur);
+      }
+    }
+    const rows = [...agg.values()].sort((a, b) => b.usd - a.usd);
+    container.innerHTML = `
+      <div class="ws-card">
+        <div class="ws-card-title">巨鲸地址榜（当前窗口实时聚合）</div>
+        <input id="ws-lb-search" placeholder="搜索地址/标签" style="padding:6px 8px;border-radius:6px;border:1px solid var(--ws-border);background:var(--ws-bg);color:var(--ws-text);margin:8px 0;">
+        <div class="ws-table-wrap"><table class="ws-table">
+          <thead><tr><th>实体标签 / 地址</th><th>类型</th><th>笔数</th><th>累计 USD</th><th></th></tr></thead>
+          <tbody id="ws-lb-body"></tbody></table></div>
+      </div>`;
+    const draw = (q) => {
+      const list = rows.filter((r) => !q || r.label.toLowerCase().includes(q));
+      container.querySelector("#ws-lb-body").innerHTML = list.length
+        ? list.map((r) => `<tr><td>${r.label}</td><td>${r.cat}</td><td>${r.n}</td>
+            <td style="font-weight:600;">${fmtUsd(r.usd)}</td>
+            <td><button class="ws-copy-btn" data-copy="${r.label}">复制</button></td></tr>`).join("")
+        : `<tr><td colspan="5" class="ws-muted">当前窗口暂无活跃地址</td></tr>`;
+      container.querySelectorAll("[data-copy]").forEach((b) =>
+        b.addEventListener("click", () => copyText(b.dataset.copy)));
+    };
+    draw("");
+    container.querySelector("#ws-lb-search").addEventListener("input", (e) =>
+      draw(e.target.value.trim().toLowerCase()));
+  }
+
   function renderPlaceholder(container, title, desc) {
     container.innerHTML = `
       <div class="ws-card">
@@ -356,7 +396,7 @@
         renderPlaceholder(body, "衍生品与宏观", "展示修正后的 OKX BTC/ETH 资金费率、OI、多空比与正确 ctVal（BTC 0.01 / ETH 0.1）爆仓总额。");
         break;
       case "leaderboard":
-        renderPlaceholder(body, "巨鲸地址榜", "基于 labels.py 白名单汇总活跃地址，支持搜索与复制地址。");
+        renderLeaderboard(body);
         break;
       case "insights":
         renderPlaceholder(body, "深度解读", "展示四维加权研判摘要与历史快照报告弹窗。");

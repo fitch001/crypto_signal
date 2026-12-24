@@ -853,7 +853,7 @@ form.settings label{color:#94a3b8}
     </section>
     <section class="view" id="view-market">
       <div class="panel"><h3>市场风向 <span style="color:#8a94a6;font-size:12px" id="market-at"></span>
-      <button class="btn ghost small" style="float:right" onclick="loadMarket(true)">刷新</button></h3>
+      <button class="btn ghost small" style="float:right" onclick="window.WhaleScopeMarket?WhaleScopeMarket.refresh():loadMarket(true)">刷新</button></h3>
       <div id="market-body"><div class="empty">加载中…</div></div></div>
     </section>
     <section class="view" id="view-settings">
@@ -1106,11 +1106,11 @@ function addWhaleRule(){
  rules.push({usd,name:$('rule-name').value||'',
   coin:$('rule-coin').value,dir:$('rule-dir').value});
  localStorage.setItem('whaleRules',JSON.stringify(rules));
- toast('✓ 预警规则已添加');loadMarket();}
+ toast('✓ 预警规则已添加');if(window.WhaleScopeMarket)WhaleScopeMarket.refresh();else loadMarket();}
 function delWhaleRule(i){
  const rules=JSON.parse(localStorage.getItem('whaleRules')||'[]');
  rules.splice(i,1);localStorage.setItem('whaleRules',JSON.stringify(rules));
- toast('规则已删除');loadMarket();}
+ toast('规则已删除');if(window.WhaleScopeMarket)WhaleScopeMarket.refresh();else loadMarket();}
 function initSettingsCollapse(){
  document.querySelectorAll('#view-settings .sec').forEach(sec=>{
   if(sec._collapseBound)return;sec._collapseBound=true;
