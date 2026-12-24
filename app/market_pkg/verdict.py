@@ -72,7 +72,7 @@ def compute_verdict(
         score = 50.0
         parts = []
         if fund_vals:
-            avg_funding_pct = (sum(fund_vals) / len(fund_vals)) * 100.0
+            avg_funding_pct = sum(fund_vals) / len(fund_vals)
             score -= avg_funding_pct * 500.0
             parts.append(f"平均费率 {avg_funding_pct:+.4f}%")
         if btc_ls_ratio is not None and btc_ls_ratio > 0:

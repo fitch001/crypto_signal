@@ -109,11 +109,11 @@ class FreeTierScheduler:
                 return None, f"Etherscan 退避中 ({int(rem)}s)"
 
             elapsed = time.time() - self._eth_last_call
-            if elapsed < 1.0:
-                time.sleep(1.0 - elapsed)
-
-            self._eth_last_call = time.time()
+            wait = max(0.0, 1.0 - elapsed)
+            self._eth_last_call = time.time() + wait
             self._eth_count_today += 1
+        if wait > 0:
+            time.sleep(wait)
 
         try:
             client_kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": True}

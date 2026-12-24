@@ -52,6 +52,11 @@
     rules: loadRules(),
   };
 
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
   function loadRules() {
     try {
       const raw = JSON.parse(localStorage.getItem(LS_RULES) || "[]");
@@ -179,7 +184,7 @@
         <div class="ws-card">
           <div class="ws-card-title">综合研判 (${state.tf.toUpperCase()})</div>
           <div class="ws-kpi-val ${v.bias === "bullish" ? "ws-bull" : v.bias === "bearish" ? "ws-bear" : ""}">
-            ${v.score ?? "—"} <span style="font-size:13px;font-weight:500;">${v.label || "待加载"}</span>
+            ${v.score ?? "—"} <span style="font-size:13px;font-weight:500;">${esc(v.label || "待加载")}</span>
           </div>
           <div class="ws-muted" style="font-size:12px;margin-top:4px;">置信度 ${v.confidence ?? 0}% · 覆盖率 ${v.coverage_pct ?? 0}%</div>
         </div>
@@ -196,24 +201,24 @@
         <div class="ws-card">
           <div class="ws-card-title">恐慌贪婪指数</div>
           <div class="ws-kpi-val">${d.macro?.fear_greed?.value ?? "—"}</div>
-          <div class="ws-muted" style="font-size:12px;margin-top:4px;">${v.fear_greed_label || d.macro?.fear_greed?.label || "—"}</div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">${esc(v.fear_greed_label || d.macro?.fear_greed?.label || "—")}</div>
         </div>
       </div>
 
       <div class="ws-card" style="margin-top:12px;">
         <div class="ws-card-title">ETF 资金流（美股收盘后日更，非实时）</div>
-        <div class="ws-muted" style="font-size:13px;">${(d.etf && d.etf.error) || "暂未接入"}</div>
+        <div class="ws-muted" style="font-size:13px;">${esc((d.etf && d.etf.error) || "暂未接入")}</div>
       </div>
       <div class="ws-grid-4">
         ${factors
           .map(
             (f) => `
           <div class="ws-card">
-            <div class="ws-card-title">${f.name} · 权重 ${(f.weight_nominal * 100).toFixed(0)}%${
+            <div class="ws-card-title">${esc(f.name)} · 权重 ${(f.weight_nominal * 100).toFixed(0)}%${
               f.available && f.weight_effective ? `（实权 ${(f.weight_effective * 100).toFixed(0)}%）` : ""
             }</div>
             <div class="ws-kpi-val" style="font-size:20px;">${f.available ? f.score : "未接入"}</div>
-            <div class="ws-muted" style="font-size:12px;margin-top:4px;">${f.note || ""}</div>
+            <div class="ws-muted" style="font-size:12px;margin-top:4px;">${esc(f.note || "")}</div>
           </div>`
           )
           .join("")}
@@ -248,18 +253,18 @@
                         const dirCls = it.direction === "in" ? "in" : it.direction === "out" ? "out" : "internal";
                         return `<tr>
                           <td class="ws-muted">${fmtTime(it.time || it.timestamp)}</td>
-                          <td>${it.chain || "—"}</td>
-                          <td><span class="ws-badge ${dirCls}">${it.direction_label || it.direction || "转账"}</span></td>
+                          <td>${esc(it.chain || "—")}</td>
+                          <td><span class="ws-badge ${dirCls}">${esc(it.direction_label || it.direction || "转账")}</span></td>
                           <td style="font-weight:600;">${fmtUsd(it.usd)}</td>
-                          <td>${it.from_label || it.from || "—"}</td>
-                          <td>${it.to_label || it.to || "—"}</td>
+                          <td>${esc(it.from_label || it.from || "—")}</td>
+                          <td>${esc(it.to_label || it.to || "—")}</td>
                           <td>
                             ${
                               url
                                 ? `<a class="ws-link" href="${url}" target="_blank" rel="noopener">${String(it.txid).slice(0, 10)}...</a>`
                                 : String(it.txid || "—").slice(0, 10)
                             }
-                            ${it.txid ? `<button class="ws-copy-btn" data-copy="${it.txid}">复制</button>` : ""}
+                            ${it.txid ? `<button class="ws-copy-btn" data-copy="${esc(it.txid)}">复制</button>` : ""}
                           </td>
                         </tr>`;
                       })
@@ -303,7 +308,7 @@
         .map((r, idx) => {
           const dirText = r.dir === "in" ? "充值流入" : r.dir === "out" ? "提币流出" : "任意方向";
           return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--ws-border);font-size:13px;">
-            <span>${r.coin || "全部币种"} · ${dirText} · ≥ ${fmtUsd(r.usd)}</span>
+            <span>${esc(r.coin || "全部币种")} · ${dirText} · ≥ ${fmtUsd(r.usd)}</span>
             <button class="ws-copy-btn" data-del-rule="${idx}">删除</button>
           </div>`;
         })
@@ -336,9 +341,11 @@
     const items = filteredWhales();
     const agg = new Map();
     for (const it of items) {
+      const seen = new Set();
       for (const [label, cat] of [[it.from_label || it.from, it.from_category],
                                   [it.to_label || it.to, it.to_category]]) {
-        if (!label) continue;
+        if (!label || label === "未知地址" || seen.has(label)) continue;
+        seen.add(label);
         const cur = agg.get(label) || { label, cat: cat || "unknown", n: 0, usd: 0 };
         cur.n += 1; cur.usd += Number(it.usd || 0);
         agg.set(label, cur);
@@ -356,9 +363,9 @@
     const draw = (q) => {
       const list = rows.filter((r) => !q || r.label.toLowerCase().includes(q));
       container.querySelector("#ws-lb-body").innerHTML = list.length
-        ? list.map((r) => `<tr><td>${r.label}</td><td>${r.cat}</td><td>${r.n}</td>
+        ? list.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.cat)}</td><td>${r.n}</td>
             <td style="font-weight:600;">${fmtUsd(r.usd)}</td>
-            <td><button class="ws-copy-btn" data-copy="${r.label}">复制</button></td></tr>`).join("")
+            <td><button class="ws-copy-btn" data-copy="${esc(r.label)}">复制</button></td></tr>`).join("")
         : `<tr><td colspan="5" class="ws-muted">当前窗口暂无活跃地址</td></tr>`;
       container.querySelectorAll("[data-copy]").forEach((b) =>
         b.addEventListener("click", () => copyText(b.dataset.copy)));
@@ -392,9 +399,20 @@
       case "charts":
         renderPlaceholder(body, "图表分析", "可在此挂载本地 Chart.js 图表（与现有 Lightweight Charts 互不冲突），随顶部 1H/24H 全局周期联动。");
         break;
-      case "derivatives":
-        renderPlaceholder(body, "衍生品与宏观", "展示修正后的 OKX BTC/ETH 资金费率、OI、多空比与正确 ctVal（BTC 0.01 / ETH 0.1）爆仓总额。");
+      case "derivatives": {
+        const dv = (state.data && state.data.derivatives) || {};
+        body.innerHTML = `<div class="ws-card"><div class="ws-card-title">衍生品与宏观（OKX）</div>
+          <div class="ws-table-wrap"><table class="ws-table">
+          <thead><tr><th></th><th>资金费率</th><th>持仓量</th><th>OI 1h</th><th>多空比</th><th>多单爆仓</th><th>空单爆仓</th></tr></thead>
+          <tbody>${["BTC", "ETH"].map((c) => { const x = dv[c] || {}; return `<tr><td>${c}</td>
+            <td>${x.funding != null ? x.funding.toFixed(4) + "%" : "—"}</td>
+            <td>${fmtUsd(x.oi_usd)}</td>
+            <td>${x.oi_change_1h != null ? x.oi_change_1h.toFixed(2) + "%" : "—"}</td>
+            <td>${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"}</td>
+            <td>${fmtUsd(x.liq_long)}</td><td>${fmtUsd(x.liq_short)}</td></tr>`; }).join("")}
+          </tbody></table></div></div>`;
         break;
+      }
       case "leaderboard":
         renderLeaderboard(body);
         break;
@@ -402,12 +420,21 @@
         renderPlaceholder(body, "深度解读", "展示四维加权研判摘要与历史快照报告弹窗。");
         break;
       case "api":
-        renderPlaceholder(body, "API 接入与配额监控", "对接 GET /api/market/status，实时显示 CoinGecko Demo（60s/270s）、Etherscan V2（UTC 00:00 配额）与 Mempool.space WebSocket 状态。");
+        body.innerHTML = `<div class="ws-card"><div class="ws-card-title">API 接入与配额监控</div>
+          <div id="ws-api-body" class="ws-muted">加载中…</div></div>`;
+        fetch("/api/market/status").then((r) => r.json()).then((s) => {
+          const el = document.getElementById("ws-api-body");
+          if (el) el.innerHTML = `<pre style="white-space:pre-wrap;font-size:12px;">${esc(JSON.stringify(s, null, 2))}</pre>`;
+        }).catch(() => {
+          const el = document.getElementById("ws-api-body");
+          if (el) el.textContent = "状态拉取失败";
+        });
         break;
     }
   }
 
   async function fetchMarket() {
+    notifyToast("市场风向刷新中…");
     const active = document.hidden ? 0 : 1;
     try {
       const res = await fetch(`/api/market?active=${active}&tf=${state.tf}`);
@@ -415,8 +442,10 @@
       state.data = await res.json();
       evaluateAlerts(filteredWhales());
       renderActiveView();
+      notifyToast("✓ 市场风向已更新");
     } catch (e) {
       console.warn("[WhaleScope] fetch failed:", e);
+      notifyToast("市场风向拉取失败，请稍后重试");
     }
   }
 

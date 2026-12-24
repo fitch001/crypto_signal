@@ -150,7 +150,7 @@ def _mempool_whales(min_usd):
                               "usd": btc * price, "txid": tx["txid"],
                               "source": "mempool.space"})
         return items
-    return _cached("mempool", _mempool_backoff[0], fetch)
+    return _cached(f"mempool:{min_usd}", _mempool_backoff[0], fetch)
 
 
 def _etherscan_whales(cfg, min_usd):
@@ -167,16 +167,18 @@ def _etherscan_whales(cfg, min_usd):
         _eth_day[0], _eth_day[1] = today, 0
     _eth_day[1] += 1
     reset_in = 86400 - (int(time.time()) % 86400)
+    proxy = (config.load().get("proxy") or "").strip() or None
+    result, err = scheduler.etherscan_get_json(
+        "https://api.etherscan.io/v2/api",
+        {"chainid": 1, "module": "account", "action": "tokentx",
+         "contractaddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+         "page": 1, "offset": 100, "sort": "desc", "apikey": key},
+        proxy=proxy)
+    if err:
+        return [], err
     try:
-        d = _get("https://api.etherscan.io/v2/api",
-                 params={"chainid": 1, "module": "account",
-                         "action": "tokentx",
-                         "contractaddress":
-                         "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-                         "page": 1, "offset": 100, "sort": "desc",
-                         "apikey": key})
         items = []
-        for t in d.get("result") or []:
+        for t in result or []:
             usd = int(t.get("value") or 0) / 1e6
             if usd >= min_usd:
                 items.append({"chain": "USDT", "amount": usd, "usd": usd,
@@ -191,7 +193,10 @@ def _etherscan_whales(cfg, min_usd):
 
 def _whales(cfg):
     min_usd = float(cfg.get("whale_min_usd") or 1000000)
-    items = list(_mempool_whales(min_usd))
+    try:
+        items = list(_mempool_whales(min_usd))
+    except Exception:
+        items = []
     eth_items, etherscan = _etherscan_whales(cfg, min_usd)
     items += eth_items
     key = (cfg.get("whale_alert_key") or "").strip()
@@ -267,42 +272,6 @@ def snapshot(active=True, tf="1h"):
         f["note"] for f in data["verdict"]["factors"] if f["available"]]
     data["api_status"] = _api_status(cfg)
     return data
-
-
-def _verdict(data):
-    """总览研判：由真实指标合成吸筹强度分（0-100）+ 理由，不造数。"""
-    score, reasons = 50.0, []
-    m = data.get("macro") or {}
-    dv = data.get("derivatives") or {}
-    w = data.get("whales") or {}
-    fg = (m.get("fear_greed") or {}).get("value")
-    if fg is not None:
-        score += (50 - fg) * 0.3
-        reasons.append(f"恐贪 {fg}（越恐惧越偏吸筹）")
-    for coin in ("BTC", "ETH"):
-        x = dv.get(coin) or {}
-        if x.get("funding") is not None:
-            score -= x["funding"] * 200
-            reasons.append(f"{coin} 资金费率 {x['funding']:.4f}%")
-        if x.get("ls_ratio"):
-            score -= (x["ls_ratio"] - 1) * 5
-            reasons.append(f"{coin} 多空比 {x['ls_ratio']:.2f}")
-    items = w.get("items") or []
-    inflow = sum(i["usd"] for i in items
-                 if i.get("to") and "未知" not in str(i["to"]))
-    outflow = sum(i["usd"] for i in items
-                  if i.get("from") and "未知" not in str(i["from"]))
-    if inflow or outflow:
-        score += 10 if outflow > inflow else -10
-        reasons.append(f"巨鲸交易所净{'流出（偏吸筹）' if outflow>inflow else '流入（偏派发）'}")
-    score = max(0, min(100, round(score)))
-    label = ("强力吸筹" if score >= 75 else "偏多吸筹" if score >= 60
-             else "中性" if score >= 40 else "派发抛压" if score >= 25
-             else "强力派发")
-    return {"score": score, "label": label, "reasons": reasons,
-            "whale_count": len(items),
-            "whale_max": max([i.get("usd") or 0 for i in items],
-                             default=0)}
 
 
 def _api_status(cfg):

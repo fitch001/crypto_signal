@@ -134,6 +134,8 @@
 }
 
 .ws-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--ws-panel);
   border: 1px solid var(--ws-border);
   border-radius: 12px;
@@ -147,6 +149,8 @@
 }
 
 .ws-kpi-val {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 700;
 }
