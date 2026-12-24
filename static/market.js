@@ -1,0 +1,437 @@
+/* WhaleScope CN / Market Wind modular controller
+ *
+ * Fixes applied:
+ *  - Global 1H / 24H toggle (default 1H, persisted in localStorage)
+ *  - Real document.hidden active-tab detection passed to /api/market?active=1|0
+ *  - Classic left sidebar (3 groups / 8 views) with mobile drawer toggle
+ *  - Alert rule direction (`dir`) filter + display
+ *  - Alert Toast deduplication by `txid` (no spam on refresh / add / delete)
+ *  - Rule add/delete only re-renders rules list from cached state (no extra API call)
+ *  - Noise filter toggle ("过滤内部划转/做市噪音")
+ *  - Timestamps, copy address button, clickable Etherscan / Mempool explorer links
+ *  - Consistent 4-factor verdict sub-scores & independent confidence score
+ */
+
+(function () {
+  const LS_TF = "ws_market_tf";
+  const LS_RULES = "ws_whale_rules_v2";
+  const LS_NOISE = "ws_filter_noise";
+
+  const NAV_GROUPS = [
+    {
+      title: "监控中心",
+      items: [
+        { id: "overview", label: "总览研判" },
+        { id: "feed", label: "实时异动流" },
+        { id: "charts", label: "图表分析" },
+      ],
+    },
+    {
+      title: "市场研判",
+      items: [
+        { id: "derivatives", label: "衍生品与宏观" },
+        { id: "leaderboard", label: "巨鲸地址榜" },
+        { id: "insights", label: "深度解读" },
+      ],
+    },
+    {
+      title: "工具与配置",
+      items: [
+        { id: "rules", label: "预警规则" },
+        { id: "api", label: "API 接入" },
+      ],
+    },
+  ];
+
+  const state = {
+    tf: localStorage.getItem(LS_TF) || "1h",
+    activeView: "overview",
+    filterNoise: localStorage.getItem(LS_NOISE) !== "0",
+    data: null,
+    seenTxids: new Set(),
+    rules: loadRules(),
+  };
+
+  function loadRules() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_RULES) || "[]");
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRules() {
+    localStorage.setItem(LS_RULES, JSON.stringify(state.rules));
+  }
+
+  function fmtUsd(n) {
+    const v = Number(n || 0);
+    const abs = Math.abs(v);
+    if (abs >= 1e9) return `${v < 0 ? "-" : ""}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${v < 0 ? "-" : ""}$${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${v < 0 ? "-" : ""}$${(abs / 1e3).toFixed(1)}K`;
+    return `${v < 0 ? "-" : ""}$${abs.toFixed(0)}`;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return "—";
+    const d = new Date(typeof ts === "number" && ts < 1e12 ? ts * 1000 : ts);
+    if (Number.isNaN(d.getTime())) return String(ts);
+    return d.toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function explorerUrl(item) {
+    const chain = String(item.chain || "").toUpperCase();
+    const txid = String(item.txid || "");
+    if (!txid) return "";
+    if (chain.includes("BTC")) return `https://mempool.space/tx/${txid}`;
+    return `https://etherscan.io/tx/${txid}`;
+  }
+
+  function notifyToast(msg) {
+    if (typeof window.toast === "function") {
+      window.toast(msg);
+      return;
+    }
+    console.info("[WhaleScope Alert]", msg);
+  }
+
+  function evaluateAlerts(items) {
+    for (const item of items) {
+      const txid = String(item.txid || "");
+      if (!txid || state.seenTxids.has(txid)) continue;
+
+      for (const r of state.rules) {
+        const minUsd = Number(r.usd || 0);
+        const matchUsd = Number(item.usd || 0) >= minUsd;
+        const matchChain = !r.coin || String(item.chain || "").toUpperCase() === r.coin.toUpperCase();
+        const itemDir = item.direction || "";
+        const matchDir = !r.dir || itemDir === r.dir;
+
+        if (matchUsd && matchChain && matchDir) {
+          state.seenTxids.add(txid);
+          const dirText = r.dir === "in" ? "充值流入" : r.dir === "out" ? "提币流出" : "任意方向";
+          notifyToast(`巨鲸预警 [${item.chain} · ${dirText}] ${fmtUsd(item.usd)} (${txid.slice(0, 10)}...)`);
+          break;
+        }
+      }
+    }
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => notifyToast("已复制: " + text.slice(0, 12) + "..."));
+  }
+
+  function renderSidebar() {
+    const nav = document.getElementById("ws-sidebar");
+    if (!nav) return;
+    nav.innerHTML = NAV_GROUPS.map(
+      (g) => `
+      <div>
+        <div class="ws-nav-group-title">${g.title}</div>
+        ${g.items
+          .map(
+            (item) =>
+              `<button class="ws-nav-btn ${state.activeView === item.id ? "active" : ""}" data-ws-view="${item.id}">
+                <span>${item.label}</span>
+              </button>`
+          )
+          .join("")}
+      </div>`
+    ).join("");
+
+    nav.querySelectorAll("[data-ws-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeView = btn.dataset.wsView;
+        nav.classList.remove("open");
+        renderSidebar();
+        renderActiveView();
+      });
+    });
+  }
+
+  function filteredWhales() {
+    const raw = (state.data && ((state.data.whales||{}).items || state.data.whale_feed)) || [];
+    if (!state.filterNoise) return raw;
+    return raw.filter((x) => !x.is_noise);
+  }
+
+  function renderOverview(container) {
+    const d = state.data || {};
+    const v = d.verdict || {};
+    const factors = Array.isArray(v.factors) ? v.factors : [];
+    const net = Number(v.net_outflow_usd ?? 0);
+    const hasLabels = Boolean(v.has_exchange_labels);
+    const netText = !hasLabels
+      ? "暂无标注数据"
+      : net === 0
+      ? "$0（持平）"
+      : net > 0
+      ? `+${fmtUsd(net)}（净流出 · 偏吸筹）`
+      : `${fmtUsd(net)}（净流入 · 偏派发）`;
+
+    const netCls = !hasLabels ? "ws-muted" : net > 0 ? "ws-bull" : net < 0 ? "ws-bear" : "ws-muted";
+
+    container.innerHTML = `
+      <div class="ws-grid-4">
+        <div class="ws-card">
+          <div class="ws-card-title">综合研判 (${state.tf.toUpperCase()})</div>
+          <div class="ws-kpi-val ${v.bias === "bullish" ? "ws-bull" : v.bias === "bearish" ? "ws-bear" : ""}">
+            ${v.score ?? "—"} <span style="font-size:13px;font-weight:500;">${v.label || "待加载"}</span>
+          </div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">置信度 ${v.confidence ?? 0}% · 覆盖率 ${v.coverage_pct ?? 0}%</div>
+        </div>
+        <div class="ws-card">
+          <div class="ws-card-title">巨鲸净流向</div>
+          <div class="ws-kpi-val ${netCls}" style="font-size:16px;">${netText}</div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">流入 ${fmtUsd(v.inflow_usd)} / 流出 ${fmtUsd(v.outflow_usd)}</div>
+        </div>
+        <div class="ws-card">
+          <div class="ws-card-title">总市值 / BTC 占比</div>
+          <div class="ws-kpi-val" style="font-size:18px;">${d.macro?.mcap ? fmtUsd(d.macro.mcap) : "—"}</div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">BTC.D ${d.macro?.btc_dominance ? d.macro.btc_dominance.toFixed(1) + "%" : "—"}</div>
+        </div>
+        <div class="ws-card">
+          <div class="ws-card-title">恐慌贪婪指数</div>
+          <div class="ws-kpi-val">${d.macro?.fear_greed?.value ?? "—"}</div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">${v.fear_greed_label || d.macro?.fear_greed?.label || "—"}</div>
+        </div>
+      </div>
+
+      <div class="ws-grid-4">
+        ${factors
+          .map(
+            (f) => `
+          <div class="ws-card">
+            <div class="ws-card-title">${f.name} · 权重 ${(f.weight_nominal * 100).toFixed(0)}%${
+              f.available && f.weight_effective ? `（实权 ${(f.weight_effective * 100).toFixed(0)}%）` : ""
+            }</div>
+            <div class="ws-kpi-val" style="font-size:20px;">${f.available ? f.score : "未接入"}</div>
+            <div class="ws-muted" style="font-size:12px;margin-top:4px;">${f.note || ""}</div>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderFeed(container) {
+    const items = filteredWhales();
+    container.innerHTML = `
+      <div class="ws-card">
+        <div class="ws-card-title">实时巨鲸异动流（当前 ${items.length} 条${state.filterNoise ? " · 已过滤内部/做市噪音" : ""}）</div>
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>链/币种</th>
+                <th>方向</th>
+                <th>金额</th>
+                <th>来源</th>
+                <th>去向</th>
+                <th>交易哈希</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                items.length
+                  ? items
+                      .map((it) => {
+                        const url = explorerUrl(it);
+                        const dirCls = it.direction === "in" ? "in" : it.direction === "out" ? "out" : "internal";
+                        return `<tr>
+                          <td class="ws-muted">${fmtTime(it.time || it.timestamp)}</td>
+                          <td>${it.chain || "—"}</td>
+                          <td><span class="ws-badge ${dirCls}">${it.direction_label || it.direction || "转账"}</span></td>
+                          <td style="font-weight:600;">${fmtUsd(it.usd)}</td>
+                          <td>${it.from_label || it.from || "—"}</td>
+                          <td>${it.to_label || it.to || "—"}</td>
+                          <td>
+                            ${
+                              url
+                                ? `<a class="ws-link" href="${url}" target="_blank" rel="noopener">${String(it.txid).slice(0, 10)}...</a>`
+                                : String(it.txid || "—").slice(0, 10)
+                            }
+                            ${it.txid ? `<button class="ws-copy-btn" data-copy="${it.txid}">复制</button>` : ""}
+                          </td>
+                        </tr>`;
+                      })
+                      .join("")
+                  : `<tr><td colspan="7" class="ws-muted">暂无符合条件的记录</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    container.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", () => copyText(btn.dataset.copy));
+    });
+  }
+
+  function renderRules(container) {
+    container.innerHTML = `
+      <div class="ws-card">
+        <div class="ws-card-title">新增巨鲸预警规则（按 txid 去重，仅本地重绘不触发全量刷新）</div>
+        <div class="ws-controls" style="margin-top:8px;">
+          <input id="ws-rule-coin" placeholder="币种如 BTC / ETH (空=全部)" style="padding:6px 8px;border-radius:6px;border:1px solid var(--ws-border);background:var(--ws-bg);color:var(--ws-text);" />
+          <input id="ws-rule-usd" type="number" placeholder="最小 USD" value="1000000" style="width:130px;padding:6px 8px;border-radius:6px;border:1px solid var(--ws-border);background:var(--ws-bg);color:var(--ws-text);" />
+          <select id="ws-rule-dir" style="padding:6px 8px;border-radius:6px;border:1px solid var(--ws-border);background:var(--ws-bg);color:var(--ws-text);">
+            <option value="">任意方向</option>
+            <option value="in">充值流入</option>
+            <option value="out">提币流出</option>
+          </select>
+          <button id="ws-rule-add" class="ws-tf-btn active" style="padding:6px 12px;">添加规则</button>
+        </div>
+        <div id="ws-rule-list" style="margin-top:12px;"></div>
+      </div>`;
+
+    const listEl = container.querySelector("#ws-rule-list");
+    const drawList = () => {
+      if (!state.rules.length) {
+        listEl.innerHTML = `<div class="ws-muted" style="font-size:12px;">暂无自定义预警规则</div>`;
+        return;
+      }
+      listEl.innerHTML = state.rules
+        .map((r, idx) => {
+          const dirText = r.dir === "in" ? "充值流入" : r.dir === "out" ? "提币流出" : "任意方向";
+          return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--ws-border);font-size:13px;">
+            <span>${r.coin || "全部币种"} · ${dirText} · ≥ ${fmtUsd(r.usd)}</span>
+            <button class="ws-copy-btn" data-del-rule="${idx}">删除</button>
+          </div>`;
+        })
+        .join("");
+
+      listEl.querySelectorAll("[data-del-rule]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.rules.splice(Number(btn.dataset.delRule), 1);
+          saveRules();
+          drawList();
+        });
+      });
+    };
+
+    container.querySelector("#ws-rule-add").addEventListener("click", () => {
+      const coin = container.querySelector("#ws-rule-coin").value.trim().toUpperCase();
+      const usd = Number(container.querySelector("#ws-rule-usd").value || 0);
+      const dir = container.querySelector("#ws-rule-dir").value;
+      if (usd <= 0) return;
+      state.rules.push({ coin, usd, dir });
+      saveRules();
+      drawList();
+      evaluateAlerts(filteredWhales());
+    });
+
+    drawList();
+  }
+
+  function renderPlaceholder(container, title, desc) {
+    container.innerHTML = `
+      <div class="ws-card">
+        <div class="ws-card-title">${title}</div>
+        <div class="ws-muted" style="font-size:13px;line-height:1.6;">${desc}</div>
+      </div>`;
+  }
+
+  function renderActiveView() {
+    const body = document.getElementById("ws-content");
+    if (!body) return;
+    switch (state.activeView) {
+      case "overview":
+        renderOverview(body);
+        break;
+      case "feed":
+        renderFeed(body);
+        break;
+      case "rules":
+        renderRules(body);
+        break;
+      case "charts":
+        renderPlaceholder(body, "图表分析", "可在此挂载本地 Chart.js 图表（与现有 Lightweight Charts 互不冲突），随顶部 1H/24H 全局周期联动。");
+        break;
+      case "derivatives":
+        renderPlaceholder(body, "衍生品与宏观", "展示修正后的 OKX BTC/ETH 资金费率、OI、多空比与正确 ctVal（BTC 0.01 / ETH 0.1）爆仓总额。");
+        break;
+      case "leaderboard":
+        renderPlaceholder(body, "巨鲸地址榜", "基于 labels.py 白名单汇总活跃地址，支持搜索与复制地址。");
+        break;
+      case "insights":
+        renderPlaceholder(body, "深度解读", "展示四维加权研判摘要与历史快照报告弹窗。");
+        break;
+      case "api":
+        renderPlaceholder(body, "API 接入与配额监控", "对接 GET /api/market/status，实时显示 CoinGecko Demo（60s/270s）、Etherscan V2（UTC 00:00 配额）与 Mempool.space WebSocket 状态。");
+        break;
+    }
+  }
+
+  async function fetchMarket() {
+    const active = document.hidden ? 0 : 1;
+    try {
+      const res = await fetch(`/api/market?active=${active}&tf=${state.tf}`);
+      if (!res.ok) return;
+      state.data = await res.json();
+      evaluateAlerts(filteredWhales());
+      renderActiveView();
+    } catch (e) {
+      console.warn("[WhaleScope] fetch failed:", e);
+    }
+  }
+
+  function mount(rootEl) {
+    if (!rootEl) return;
+    rootEl.innerHTML = `
+      <div class="ws-shell">
+        <aside id="ws-sidebar" class="ws-sidebar"></aside>
+        <section class="ws-main">
+          <div class="ws-topbar">
+            <div class="ws-controls">
+              <button id="ws-drawer-btn" class="ws-drawer-toggle">菜单</button>
+              <strong style="font-size:14px;">市场风向 · WhaleScope CN</strong>
+            </div>
+            <div class="ws-controls">
+              <label class="ws-toggle-label">
+                <input type="checkbox" id="ws-noise-toggle" ${state.filterNoise ? "checked" : ""} />
+                过滤内部划转/做市噪音
+              </label>
+              <div class="ws-tf-group">
+                <button class="ws-tf-btn ${state.tf === "1h" ? "active" : ""}" data-tf="1h">1H</button>
+                <button class="ws-tf-btn ${state.tf === "24h" ? "active" : ""}" data-tf="24h">24H</button>
+              </div>
+              <button id="ws-refresh-btn" class="ws-copy-btn">刷新</button>
+            </div>
+          </div>
+          <div id="ws-content"></div>
+        </section>
+      </div>`;
+
+    rootEl.querySelector("#ws-drawer-btn").addEventListener("click", () => {
+      rootEl.querySelector("#ws-sidebar").classList.toggle("open");
+    });
+
+    rootEl.querySelector("#ws-noise-toggle").addEventListener("change", (e) => {
+      state.filterNoise = e.target.checked;
+      localStorage.setItem(LS_NOISE, state.filterNoise ? "1" : "0");
+      renderActiveView();
+    });
+
+    rootEl.querySelectorAll("[data-tf]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.tf = btn.dataset.tf;
+        localStorage.setItem(LS_TF, state.tf);
+        rootEl.querySelectorAll("[data-tf]").forEach((b) => b.classList.toggle("active", b.dataset.tf === state.tf));
+        fetchMarket();
+      });
+    });
+
+    rootEl.querySelector("#ws-refresh-btn").addEventListener("click", fetchMarket);
+
+    renderSidebar();
+    renderActiveView();
+    fetchMarket();
+  }
+
+  window.WhaleScopeMarket = { mount, refresh: fetchMarket };
+})();

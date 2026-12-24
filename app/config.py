@@ -107,7 +107,8 @@ def save(updates: dict):
         for k, v in updates.items():
             if k in DEFAULTS and v is not None:
                 # empty secret fields mean "keep existing"
-                if k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password") and v == "":
+                if k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password",
+                      "coingecko_key", "etherscan_key", "whale_alert_key") and v == "":
                     continue
                 _cfg[k] = v
         tmp = CFG_PATH + ".tmp"

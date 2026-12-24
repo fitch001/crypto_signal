@@ -697,7 +697,8 @@ form.settings label{color:#94a3b8}
 #back-top.show{opacity:1;pointer-events:auto;transform:none}
 #back-top:hover{background:var(--grad);color:#fff;border-color:transparent;
  box-shadow:0 12px 32px rgba(139,92,246,.4)}
-</style></head><body>
+</style><link rel="stylesheet" href="/static/market.css">
+</head><body>
 <div id="bg-orbs"><i class="o1"></i><i class="o2"></i><i class="o3"></i></div>
 <div id="app">
 <aside id="sidebar">
@@ -1133,7 +1134,7 @@ function show(v){VIEW=v;
  $('view-chart').classList.toggle('on',v=='chart');
  $('view-debate').classList.toggle('on',v=='debate');
  $('view-market').classList.toggle('on',v=='market');
- if(v=='market')loadMarket();
+ if(v=='market'&&window.WhaleScopeMarket)WhaleScopeMarket.mount($('market-body'));
  if(v=='debate'){dbEstimate();dbLoadHistory();}
  if(v=='chart')initChart();
  if(v=='settings'){loadSettings();initSettingsCollapse();}
@@ -2727,4 +2728,5 @@ function chk(){var y=window.scrollY||document.documentElement.scrollTop;
  b.classList.toggle('show',y>400);}
 window.addEventListener('scroll',chk,{passive:true});
 document.addEventListener('scroll',chk,{passive:true,capture:true});chk();})();
-</script></body></html>
+</script><script src="/static/market.js"></script>
+</body></html>

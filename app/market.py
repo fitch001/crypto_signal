@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 import httpx
 
 from . import config
+from .market_pkg import labels, verdict as verdict_pkg
+from .market_pkg.scheduler import scheduler
 
 UA = {"User-Agent": "Mozilla/5.0"}
 _src = {}          # name -> {at, data}
@@ -29,7 +31,10 @@ _mempool_backoff = [20.0]
 
 def _get(url, **kw):
     kw.setdefault("headers", UA)
-    r = httpx.get(url, timeout=15, follow_redirects=True, **kw)
+    proxy = (config.load().get("proxy") or "").strip() or None
+    with httpx.Client(timeout=15, follow_redirects=True,
+                      proxy=proxy) as client:
+        r = client.get(url, **kw)
     r.raise_for_status()
     return r.json()
 
@@ -79,8 +84,9 @@ def _derivatives():
                 long_usd = short_usd = 0.0
                 for row in liq.get("data") or []:
                     for det in row.get("details") or []:
+                        ct_val = {"BTC": 0.01, "ETH": 0.1}.get(coin, 0.01)
                         usd = float(det.get("sz") or 0) * float(
-                            det.get("bkPx") or 0) / 100
+                            det.get("bkPx") or 0) * ct_val
                         if det.get("posSide") == "long":
                             long_usd += usd
                         else:
@@ -105,7 +111,7 @@ def _macro(cfg, active):
                 g["market_cap_change_percentage_24h_usd"],
                 "btc_dominance": g["market_cap_percentage"]["btc"]}
     key = (cfg.get("coingecko_key") or "").strip()
-    cg_ttl = (60 if active else 270) if key else 30
+    cg_ttl = scheduler.coingecko_ttl(bool(key), active)
     out = dict(_cached("coingecko", cg_ttl, cg))
     out["cg_ttl"] = cg_ttl
 
@@ -213,7 +219,8 @@ def _whales(cfg):
             "mempool_interval": _mempool_backoff[0]}
 
 
-def snapshot(active=False):
+def snapshot(active=True, tf="1h"):
+    scheduler.start_mempool_ws_once()
     cfg = config.load()
     data = {"at": time.time()}
     jobs = {"derivatives": _derivatives,
@@ -227,7 +234,32 @@ def snapshot(active=False):
             except Exception as e:
                 data[name] = {"error": str(e)[:120]}
     data["etf"] = {"error": "未接入（无稳定免费数据源，不造数）"}
-    data["verdict"] = _verdict(data)
+    w = data.get("whales") or {}
+    inflow = outflow = 0.0
+    for i in w.get("items") or []:
+        flow = labels.classify_flow(i.get("from_addr"), i.get("to_addr"),
+                                    i.get("from"), i.get("to"))
+        i.update(flow)
+        if not flow["is_noise"]:
+            if flow["direction"] == "in":
+                inflow += i.get("usd") or 0
+            elif flow["direction"] == "out":
+                outflow += i.get("usd") or 0
+    dv = data.get("derivatives") or {}
+    m = data.get("macro") or {}
+    data["verdict"] = verdict_pkg.compute_verdict(
+        inflow, outflow,
+        btc_funding=(dv.get("BTC") or {}).get("funding"),
+        eth_funding=(dv.get("ETH") or {}).get("funding"),
+        btc_ls_ratio=(dv.get("BTC") or {}).get("ls_ratio"),
+        stable_total_usd=m.get("stable_total"),
+        fear_greed=(m.get("fear_greed") or {}).get("value"),
+        has_exchange_labels=bool(inflow or outflow))
+    data["verdict"]["whale_count"] = len(w.get("items") or [])
+    data["verdict"]["whale_max"] = max(
+        [i.get("usd") or 0 for i in w.get("items") or []], default=0)
+    data["verdict"]["reasons"] = [
+        f["note"] for f in data["verdict"]["factors"] if f["available"]]
     data["api_status"] = _api_status(cfg)
     return data
 

@@ -406,10 +406,53 @@ async def dismiss_infeasible():
     return {"ok": True, "deleted": deleted}
 
 
+@app.get("/static/market.css")
+async def market_css():
+    return FileResponse(os.path.join(STATIC, "market.css"),
+                        media_type="text/css")
+
+
+@app.get("/static/market.js")
+async def market_js():
+    return FileResponse(os.path.join(STATIC, "market.js"),
+                        media_type="application/javascript")
+
+
 @app.get("/api/market")
-async def get_market():
+async def get_market(active: int = 1, tf: str = "1h"):
     import asyncio
-    return await asyncio.to_thread(market.snapshot, True)
+    return await asyncio.to_thread(
+        market.snapshot, bool(active), tf if tf in ("1h", "24h") else "1h")
+
+
+@app.get("/api/market/summary")
+async def api_market_summary(active: int = 1, tf: str = "1h"):
+    import asyncio
+    snap = await asyncio.to_thread(
+        market.snapshot, bool(active), tf if tf in ("1h", "24h") else "1h")
+    return {"tf": tf, "verdict": snap.get("verdict"),
+            "macro": snap.get("macro")}
+
+
+@app.get("/api/market/whales")
+async def api_market_whales(active: int = 1, tf: str = "1h",
+                            filter_noise: int = 1):
+    import asyncio
+    snap = await asyncio.to_thread(
+        market.snapshot, bool(active), tf if tf in ("1h", "24h") else "1h")
+    items = (snap.get("whales") or {}).get("items") or []
+    if filter_noise:
+        items = [x for x in items if not x.get("is_noise")]
+    return {"tf": tf, "count": len(items), "items": items}
+
+
+@app.get("/api/market/status")
+async def api_market_status():
+    from .market_pkg.scheduler import scheduler
+    cfg = config.load()
+    return scheduler.status_snapshot(
+        has_cg_key=bool((cfg.get("coingecko_key") or "").strip()),
+        has_eth_key=bool((cfg.get("etherscan_key") or "").strip()))
 
 
 @app.post("/api/easycoin/refresh")
