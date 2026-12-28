@@ -314,9 +314,11 @@ def evaluate(sig, price, now=None):
         [t for t in (sig.get("tp") or []) if t]
     cand = "状态未知"
     entered_before = state_rank(prev) >= 2
+    text = sig.get("raw_text") or sig.get("text") or ""
     if direction == "long":
+        # 突破多：价格涨破入场价才算入场（与限价多相反）
         touched = not entry or sig.get("entry_estimated") or \
-            price <= max(entry)
+            (price >= min(entry) if "突破" in text else price <= max(entry))
         if entered_before and sl and price <= sl:
             cand = "已止损"
         elif entered_before and tp and price >= min(tp):
@@ -326,8 +328,9 @@ def evaluate(sig, price, now=None):
         else:
             cand = "未入场"
     elif direction == "short":
+        # 跌破空：价格跌破入场价才算入场（与限价空相反）
         touched = not entry or sig.get("entry_estimated") or \
-            price >= min(entry)
+            (price <= max(entry) if "跌破" in text else price >= min(entry))
         if entered_before and sl and price >= sl:
             cand = "已止损"
         elif entered_before and tp and price <= max(tp):
