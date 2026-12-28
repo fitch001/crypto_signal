@@ -262,6 +262,24 @@ def _etf(cfg):
     return _cached("etf", 12 * 3600, fetch)
 
 
+_SM_CACHE = {"at": 0, "data": None}
+
+
+def _smartmoney(cfg):
+    """web3smartmoney.com 聪明钱动向（个人站公开 JSON，1 小时缓存，只展示）。"""
+    import time as _t
+    if _SM_CACHE["data"] and _t.time() - _SM_CACHE["at"] < 3600:
+        return _SM_CACHE["data"]
+    d = _get("https://web3smartmoney.com/hub/overview.json")
+    acts = [{"name": a.get("name") or a.get("handle") or "",
+             "symbol": a.get("symbol") or "", "reason": a.get("reason") or "",
+             "board": a.get("board") or "", "at": str(a.get("at") or "")[:16]}
+            for a in (d.get("activity") or [])[:12]]
+    out = {"activity": acts, "hints": (d.get("hints") or [])[:1]}
+    _SM_CACHE.update(at=_t.time(), data=out)
+    return out
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()
@@ -281,6 +299,10 @@ def snapshot(active=True, tf="1h"):
                         "error": str(e)[:120]}
                 else:
                     data[name] = {"error": str(e)[:120]}
+    try:
+        data["smartmoney"] = _smartmoney(cfg)
+    except Exception as e:
+        data["smartmoney"] = {"error": f"聪明钱拉取失败：{str(e)[:80]}"}
     try:
         data["etf"] = _etf(cfg)
     except Exception as e:

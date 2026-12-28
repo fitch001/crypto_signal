@@ -220,6 +220,16 @@
             : esc((d.etf && d.etf.error) || "暂未接入")
         }</div>
       </div>
+      <div class="ws-card" style="margin-top:12px;">
+        <div class="ws-card-title">聪明钱动向（web3smartmoney 快照对比，非实时成交）</div>
+        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
+          d.smartmoney && d.smartmoney.activity && d.smartmoney.activity.length
+            ? d.smartmoney.activity.map((a) =>
+                `${esc(a.at)} · ${esc(a.name)} ${esc(a.reason)}（${esc(a.board)}）`
+              ).join("<br>")
+            : esc((d.smartmoney && d.smartmoney.error) || "暂无数据")
+        }</div>
+      </div>
       <div class="ws-grid-4">
         ${factors
           .map(
