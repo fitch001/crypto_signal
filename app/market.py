@@ -224,6 +224,44 @@ def _whales(cfg):
             "mempool_interval": _mempool_backoff[0]}
 
 
+def _etf(cfg):
+    key = (cfg.get("cryptoetf_key") or "").strip()
+    if not key:
+        return {"error": "未接入（设置页填 CryptoETF 免费 Key 后启用，"
+                         "美股收盘后日更）"}
+    def fetch():
+        hdr = {"Authorization": f"Bearer {key}"}
+        summ = _get("https://api.cryptoetf.today/v1/flows/summary",
+                    headers={**UA, **hdr})
+        out = {"assets": [a for a in summ.get("assets") or []
+                          if a.get("symbol") in ("BTC", "ETH", "SOL")],
+               "updated_at": summ.get("updatedAt")}
+        for asset in ("bitcoin", "ethereum"):
+            d = _get(f"https://api.cryptoetf.today/v1/flows/{asset}/funds",
+                     headers={**UA, **hdr})
+            days = d.get("days") or []
+            if days:
+                out[asset] = days[-1]
+        # 本地留档攒历史（免费版只给 30 天）
+        try:
+            import json, os
+            path = os.path.join(os.path.dirname(__file__), "..",
+                                "data", "etf_archive.json")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            arch = {}
+            if os.path.exists(path):
+                arch = json.load(open(path, encoding="utf-8"))
+            for a in out["assets"]:
+                arch.setdefault(a["symbol"], {})[a["date"]] = a["netFlowUsdM"]
+            json.dump(arch, open(path, "w", encoding="utf-8"),
+                      ensure_ascii=False)
+            out["archive_days"] = {k: len(v) for k, v in arch.items()}
+        except Exception:
+            pass
+        return out
+    return _cached("etf", 12 * 3600, fetch)
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()
@@ -243,7 +281,10 @@ def snapshot(active=True, tf="1h"):
                         "error": str(e)[:120]}
                 else:
                     data[name] = {"error": str(e)[:120]}
-    data["etf"] = {"error": "未接入（无稳定免费数据源，不造数）"}
+    try:
+        data["etf"] = _etf(cfg)
+    except Exception as e:
+        data["etf"] = {"error": f"ETF 拉取失败：{str(e)[:80]}"}
     w = data.get("whales") or {}
     inflow = outflow = 0.0
     for i in w.get("items") or []:

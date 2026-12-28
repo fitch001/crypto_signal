@@ -77,7 +77,8 @@ DEFAULTS = {
     "whale_min_usd": 1000000,   # 巨鲸流金额阈值（USD）
     "whale_alert_key": "",
     "coingecko_key": "",        # CoinGecko Demo Key（可选，提高限额）
-    "etherscan_key": "",        # Etherscan Key（可选，启用 ETH/USDT 大额转账）      # Whale Alert API Key（可选，填了启用交易所流入/流出）       # 扫描/收到信号后自动把 TG 频道设为已读      # log prefilter-rejected TG candidates to app.log
+    "etherscan_key": "",
+    "cryptoetf_key": "",      # CryptoETF 免费 Key（ETF 每日净流入）        # Etherscan Key（可选，启用 ETH/USDT 大额转账）      # Whale Alert API Key（可选，填了启用交易所流入/流出）       # 扫描/收到信号后自动把 TG 频道设为已读      # log prefilter-rejected TG candidates to app.log
     "debate_models": {},        # {main/review: {model, base_url, api_key}}
     "log_retention_days": 7,    # 轮转日志保留天数，程序每天自动清理过期日志
 }
@@ -108,7 +109,7 @@ def save(updates: dict):
             if k in DEFAULTS and v is not None:
                 # empty secret fields mean "keep existing"
                 if k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password",
-                      "coingecko_key", "etherscan_key", "whale_alert_key") and v == "":
+                      "coingecko_key", "etherscan_key", "whale_alert_key", "cryptoetf_key") and v == "":
                     continue
                 _cfg[k] = v
         tmp = CFG_PATH + ".tmp"

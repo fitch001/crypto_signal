@@ -207,7 +207,18 @@
 
       <div class="ws-card" style="margin-top:12px;">
         <div class="ws-card-title">ETF 资金流（美股收盘后日更，非实时）</div>
-        <div class="ws-muted" style="font-size:13px;">${esc((d.etf && d.etf.error) || "暂未接入")}</div>
+        <div class="ws-muted" style="font-size:13px;">${
+          d.etf && d.etf.assets
+            ? d.etf.assets.map((a) =>
+                `${esc(a.symbol)} ${a.netFlowUsdM >= 0 ? "+" : ""}$${Number(a.netFlowUsdM).toFixed(1)}M（${esc(a.date)}）`
+              ).join(" · ") +
+              (d.etf.bitcoin && d.etf.bitcoin.funds
+                ? "<br>" + d.etf.bitcoin.funds.slice(0, 4).map((f) =>
+                    `${esc(f.ticker)} ${f.netFlowUsdM >= 0 ? "+" : ""}$${Number(f.netFlowUsdM || 0).toFixed(1)}M`
+                  ).join(" · ")
+                : "")
+            : esc((d.etf && d.etf.error) || "暂未接入")
+        }</div>
       </div>
       <div class="ws-grid-4">
         ${factors
