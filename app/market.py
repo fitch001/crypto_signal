@@ -280,6 +280,46 @@ def _smartmoney(cfg):
     return out
 
 
+_EX_CACHE = {"at": 0, "data": None}
+
+
+def _exflow(cfg):
+    """Coin Metrics 社区版交易所净流向（免 Key 日频，12 小时缓存，只展示）。
+    数据 CC BY-NC，页面标注来源。"""
+    import datetime as _dt
+    import time as _t
+    if _EX_CACHE["data"] and _t.time() - _EX_CACHE["at"] < 43200:
+        return _EX_CACHE["data"]
+    start = (_dt.date.today() - _dt.timedelta(days=40)).isoformat()
+    d = _get("https://community-api.coinmetrics.io/v4/timeseries/"
+             "asset-metrics?assets=btc,eth&metrics=FlowInExNtv,"
+             "FlowOutExNtv,SplyExNtv&frequency=1d&page_size=10000"
+             f"&start_time={start}")
+    rows = {}
+    for r in d.get("data") or []:
+        if not r.get("FlowInExNtv") or not r.get("FlowOutExNtv"):
+            continue
+        rows.setdefault(r["asset"], []).append({
+            "date": r["time"][:10],
+            "net": float(r["FlowInExNtv"]) - float(r["FlowOutExNtv"]),
+            "supply": float(r.get("SplyExNtv") or 0)})
+    assets = []
+    for sym, label in (("btc", "BTC"), ("eth", "ETH")):
+        rs = sorted(rows.get(sym) or [], key=lambda x: x["date"])
+        if not rs:
+            continue
+        assets.append({
+            "symbol": label, "date": rs[-1]["date"],
+            "net1d": round(rs[-1]["net"], 1),
+            "net7d": round(sum(x["net"] for x in rs[-7:]), 1),
+            "net30d": round(sum(x["net"] for x in rs[-30:]), 1),
+            "supply": round(rs[-1]["supply"]),
+            "series": [round(x["net"], 1) for x in rs[-30:]]})
+    out = {"assets": assets}
+    _EX_CACHE.update(at=_t.time(), data=out)
+    return out
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()
@@ -299,6 +339,10 @@ def snapshot(active=True, tf="1h"):
                         "error": str(e)[:120]}
                 else:
                     data[name] = {"error": str(e)[:120]}
+    try:
+        data["exflow"] = _exflow(cfg)
+    except Exception as e:
+        data["exflow"] = {"error": f"净流向拉取失败：{str(e)[:80]}"}
     try:
         data["smartmoney"] = _smartmoney(cfg)
     except Exception as e:

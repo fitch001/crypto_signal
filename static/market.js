@@ -230,6 +230,16 @@
             : esc((d.smartmoney && d.smartmoney.error) || "暂无数据")
         }</div>
       </div>
+      <div class="ws-card" style="margin-top:12px;">
+        <div class="ws-card-title">交易所净流向（Coin Metrics 日频，T+1，正=净流入交易所）</div>
+        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
+          d.exflow && d.exflow.assets && d.exflow.assets.length
+            ? d.exflow.assets.map((a) =>
+                `${esc(a.symbol)}（${esc(a.date)}）当日 ${a.net1d >= 0 ? "+" : ""}${a.net1d} · 7日 ${a.net7d >= 0 ? "+" : ""}${a.net7d} · 30日 ${a.net30d >= 0 ? "+" : ""}${a.net30d} · 交易所存量 ${Number(a.supply).toLocaleString()}`
+              ).join("<br>")
+            : esc((d.exflow && d.exflow.error) || "暂无数据")
+        }</div>
+      </div>
       <div class="ws-grid-4">
         ${factors
           .map(
