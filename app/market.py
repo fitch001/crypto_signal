@@ -402,6 +402,14 @@ def _exchange_flows(cfg):
         if isinstance(r, dict):
             inflow += float(r.get("inflowUsd") or r.get("inflow") or r.get("inUsd") or 0)
             outflow += float(r.get("outflowUsd") or r.get("outflow") or r.get("outUsd") or 0)
+    agg = {}
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and r.get("exchange"):
+            a = agg.setdefault(r["exchange"], {"exchange": r["exchange"], "inUsd": 0, "outUsd": 0, "assets": []})
+            a["inUsd"] += float(r.get("inUsd") or 0); a["outUsd"] += float(r.get("outUsd") or 0)
+            if r.get("asset") and r["asset"] not in a["assets"]:
+                a["assets"].append(r["asset"])
+    _EF_CACHE["exchanges"] = sorted(agg.values(), key=lambda x: -(x["inUsd"] + x["outUsd"]))
     out = (inflow, outflow)
     _EF_CACHE.update(at=_t.time(), data=out,
                      shape=("rows0:" + ",".join(list(rows[0].keys())[:10]) if rows and isinstance(rows[0], dict) else str(type(data))))
@@ -471,6 +479,7 @@ def snapshot(active=True, tf="1h"):
     data["verdict"]["reasons"] = [
         f["note"] for f in data["verdict"]["factors"] if f["available"]]
     data["ef_shape"] = _EF_CACHE.get("shape", "")
+    data["exchanges"] = _EF_CACHE.get("exchanges", [])
     data["api_status"] = _api_status(cfg)
     return data
 

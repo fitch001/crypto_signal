@@ -394,6 +394,14 @@
   }
 
   function renderLeaderboard(container) {
+    const exs = (state.data && state.data.exchanges) || [];
+    if (exs.length) {
+      container.innerHTML = `<div class="ws-card"><div class="ws-card-title">交易所资金流榜（Blockmetric 24h）</div>` +
+        exs.slice(0, 20).map((e) => { const net = e.outUsd - e.inUsd;
+          return `<div class="ws-row"><span><b>${esc(e.exchange)}</b> <span class="ws-muted">${esc((e.assets || []).slice(0, 4).join("/"))}</span></span><span class="v">流入 ${fmtUsd(e.inUsd)} · 流出 ${fmtUsd(e.outUsd)} · <span class="${net >= 0 ? "ws-bull" : "ws-bear"}">${net >= 0 ? "净流出" : "净流入"} ${fmtUsd(Math.abs(net))}</span></span></div>`; }).join("") +
+        `</div>`;
+      return;
+    }
     const items = filteredWhales();
     const agg = new Map();
     for (const it of items) {
