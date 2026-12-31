@@ -51,10 +51,10 @@ def _cached(name, ttl, fn):
     return data
 
 
-def _derivatives():
+def _derivatives(coins=("BTC", "ETH")):
     def fetch():
         out = {}
-        for coin in ("BTC", "ETH"):
+        for coin in coins:
             d = {}
             fr = _get("https://www.okx.com/api/v5/public/funding-rate",
                       params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
@@ -91,7 +91,7 @@ def _derivatives():
                 long_usd = short_usd = 0.0
                 for row in liq.get("data") or []:
                     for det in row.get("details") or []:
-                        ct_val = {"BTC": 0.01, "ETH": 0.1}.get(coin, 0.01)
+                        ct_val = {"BTC": 0.01, "ETH": 0.1, "SOL": 1, "DOGE": 1000, "XRP": 100, "HYPE": 0.1}.get(coin, 1)
                         usd = float(det.get("sz") or 0) * float(
                             det.get("bkPx") or 0) * ct_val
                         if det.get("posSide") == "long":
@@ -104,7 +104,7 @@ def _derivatives():
                 pass
             out[coin] = d
         return out
-    return _cached("derivatives", 60, fetch)
+    return _cached("derivatives:" + ",".join(coins), 60, fetch) if coins == ("BTC", "ETH") else fetch()
 
 
 def _macro(cfg, active):

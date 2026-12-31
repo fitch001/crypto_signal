@@ -446,6 +446,17 @@ async def api_market_whales(active: int = 1, tf: str = "1h",
     return {"tf": tf, "count": len(items), "items": items}
 
 
+@app.get("/api/market/deriv")
+async def api_market_deriv(coin: str = "SOL"):
+    import asyncio
+    coin = (coin or "SOL").upper()[:12]
+    try:
+        d = await asyncio.to_thread(market._derivatives, (coin,))
+        return {"coin": coin, **(d.get(coin) or {})}
+    except Exception as e:
+        return {"error": f"衍生品数据拉取失败（OKX 可能没这个合约）：{str(e)[:60]}"}
+
+
 @app.get("/api/market/liq")
 async def api_market_liq(coin: str = "ETH"):
     import asyncio

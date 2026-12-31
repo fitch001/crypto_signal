@@ -497,7 +497,10 @@
         break;
       case "derivatives": {
         const dv = (state.data && state.data.derivatives) || {};
-        body.innerHTML = `<div class="ws-card"><div class="ws-card-title">衍生品与宏观（OKX）</div>
+        body.innerHTML = `<div class="ws-card"><div class="ws-card-title">衍生品与宏观（OKX）
+          <span style="float:right;">${["SOL","HYPE","DOGE","XRP"].map((c)=>`<button class="ws-deriv-coin" data-coin="${c}" style="margin-left:6px;">${c}</button>`).join("")}
+          <input id="ws-deriv-input" placeholder="币种" style="width:64px;margin-left:6px;"><button id="ws-deriv-go">查</button></span></div>
+          <div id="ws-deriv-body" class="ws-muted" style="font-size:13px;margin-bottom:8px;"></div>
           <div class="ws-table-wrap"><table class="ws-table">
           <thead><tr><th></th><th>资金费率</th><th>持仓量</th><th>OI 1h</th><th>多空比</th><th>多单爆仓</th><th>空单爆仓</th></tr></thead>
           <tbody>${["BTC", "ETH"].map((c) => { const x = dv[c] || {}; return `<tr><td>${c}</td>
@@ -614,6 +617,19 @@
       <span style="flex:1;background:rgba(255,255,255,.06);border-radius:4px;height:14px;"><span style="display:block;height:14px;border-radius:4px;background:${color};opacity:.75;width:${Math.max(4, b.usd / max * 100)}%"></span></span>
       <span style="width:76px;font-variant-numeric:tabular-nums;">${fmtUsd(b.usd)}</span></div>`).join("");
   }
+  async function loadDeriv(coin) {
+    const el = document.getElementById("ws-deriv-body");
+    if (!el) return;
+    el.textContent = coin + " 加载中…";
+    try {
+      const r = await fetch("/api/market/deriv?coin=" + encodeURIComponent(coin));
+      const x = await r.json();
+      if (x.error) { el.textContent = x.error; return; }
+      const px = x.px_change_1h, oi = x.oi_change_1h;
+      const quad = (px == null || oi == null) ? "" : px >= 0 && oi >= 0 ? "价涨+OI涨 · 新多进场" : px >= 0 ? "价涨+OI跌 · 空头回补" : oi >= 0 ? "价跌+OI涨 · 新空进场" : "价跌+OI跌 · 多头离场";
+      el.innerHTML = `<div class="ws-row"><span><b>${esc(x.coin)}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 ${x.funding != null ? x.funding.toFixed(4) + "%" : "—"} · OI ${fmtUsd(x.oi_usd)} (${oi != null ? (oi >= 0 ? "+" : "") + oi.toFixed(2) + "%" : "—"}) · 多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"} · 多单爆仓 ${fmtUsd(x.liq_long)} · 空单爆仓 ${fmtUsd(x.liq_short)}</span></div>`;
+    } catch (e) { el.textContent = "衍生品数据拉取失败"; }
+  }
   async function loadLiq(coin) {
     window.__wsLiqCoin = coin;
     const el = document.getElementById("ws-liq-body");
@@ -637,6 +653,12 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest(".ws-liq-coin");
     if (b) loadLiq(b.dataset.coin);
+    const db = e.target.closest && e.target.closest(".ws-deriv-coin");
+    if (db) loadDeriv(db.dataset.coin);
+    if (e.target.id === "ws-deriv-go") {
+      const v = document.getElementById("ws-deriv-input").value.trim();
+      if (v) loadDeriv(v.toUpperCase());
+    }
     if (e.target.id === "ws-liq-go") {
       const v = document.getElementById("ws-liq-input").value.trim();
       if (v) loadLiq(v.toUpperCase());
