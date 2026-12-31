@@ -220,7 +220,7 @@
       </div>
 
       <div class="ws-card" style="margin-top:12px;">
-        <div class="ws-card-title">衍生品拥挤度（OKX 合约）</div>
+        <div class="ws-card-title">衍生品拥挤度（OKX 合约）<span style="float:right;"><input id="ws-deriv-input2" placeholder="加币种" style="width:64px;"><button id="ws-deriv-go2">加</button></span></div>
         ${["BTC","ETH"].map((c)=>{const x=(d.derivatives||{})[c]||{};
           const px=x.px_change_1h, oi=x.oi_change_1h;
           const quad=(px==null||oi==null)?"":px>=0&&oi>=0?"价涨+OI涨 · 新多进场":px>=0?"价涨+OI跌 · 空头回补":oi>=0?"价跌+OI涨 · 新空进场":"价跌+OI跌 · 多头离场";
@@ -677,6 +677,10 @@
     if (del) { localStorage.setItem("wsDerivCoins", JSON.stringify(derivCoins().filter((c) => c !== del.dataset.coin))); loadDerivExtra(); const b2 = document.getElementById("ws-deriv-body"); if (b2) b2.innerHTML = ""; return; }
     const db = e.target.closest && e.target.closest(".ws-deriv-coin");
     if (db) loadDeriv(db.dataset.coin);
+    if (e.target.id === "ws-deriv-go2") {
+      const v = document.getElementById("ws-deriv-input2").value.trim();
+      if (v) { saveDerivCoin(v.toUpperCase()); loadDerivExtra(); }
+    }
     if (e.target.id === "ws-deriv-go") {
       const v = document.getElementById("ws-deriv-input").value.trim();
       if (v) loadDeriv(v.toUpperCase());
