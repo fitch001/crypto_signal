@@ -391,18 +391,20 @@ def _exchange_flows(cfg):
     inflow = outflow = 0.0
     rows = []
     if isinstance(data, dict):
-        rows = data.get("exchanges") or data.get("coins") or data.get("flows") or []
+        rows = data.get("rows") or data.get("byExchange") or data.get("exchanges") or data.get("coins") or data.get("flows") or []
         inflow = float(data.get("inflowUsd") or data.get("inflow") or 0)
         outflow = float(data.get("outflowUsd") or data.get("outflow") or 0)
     elif isinstance(data, list):
         rows = data
+    if isinstance(rows, dict):
+        rows = list(rows.values())
     for r in rows if isinstance(rows, list) else []:
         if isinstance(r, dict):
-            inflow += float(r.get("inflowUsd") or r.get("inflow") or 0)
-            outflow += float(r.get("outflowUsd") or r.get("outflow") or 0)
+            inflow += float(r.get("inflowUsd") or r.get("inflow") or r.get("inUsd") or 0)
+            outflow += float(r.get("outflowUsd") or r.get("outflow") or r.get("outUsd") or 0)
     out = (inflow, outflow)
     _EF_CACHE.update(at=_t.time(), data=out,
-                     shape=str(type(data)) + ":" + ",".join(list(data.keys())[:8]) if isinstance(data, dict) else str(type(data)))
+                     shape=("rows0:" + ",".join(list(rows[0].keys())[:10]) if rows and isinstance(rows[0], dict) else str(type(data))))
     return out
 
 
