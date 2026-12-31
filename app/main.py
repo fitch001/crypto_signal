@@ -315,21 +315,21 @@ async def get_board():
 async def chart_lib():
     """本地打包的图表库（TradingView 开源 lightweight-charts，不走 CDN）。"""
     return FileResponse(os.path.join(STATIC, "lightweight-charts.js"),
-                        media_type="application/javascript")
+                        media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/static/technicalindicators.js")
 async def indicators_lib():
     """本地打包的指标库（technicalindicators MIT，不走 CDN）。"""
     return FileResponse(os.path.join(STATIC, "technicalindicators.js"),
-                        media_type="application/javascript")
+                        media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/static/drawing.js")
 async def drawing_lib():
     """本地打包的绘图工具库（lightweight-charts-drawing MIT，不走 CDN）。"""
     return FileResponse(os.path.join(STATIC, "drawing.js"),
-                        media_type="application/javascript")
+                        media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/klines")
@@ -409,13 +409,13 @@ async def dismiss_infeasible():
 @app.get("/static/market.css")
 async def market_css():
     return FileResponse(os.path.join(STATIC, "market.css"),
-                        media_type="text/css")
+                        media_type="text/css", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/static/market.js")
 async def market_js():
     return FileResponse(os.path.join(STATIC, "market.js"),
-                        media_type="application/javascript")
+                        media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/market")

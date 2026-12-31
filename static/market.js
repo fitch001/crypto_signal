@@ -577,7 +577,8 @@
     if (!el) return;
     el.textContent = "加载中…";
     try {
-      const r = await fetch("/api/market/liq?coin=" + encodeURIComponent(coin));
+      const ctl = new AbortController(); setTimeout(() => ctl.abort(), 20000);
+      const r = await fetch("/api/market/liq?coin=" + encodeURIComponent(coin), { signal: ctl.signal });
       const d = await r.json();
       if (d.error) { el.textContent = d.error; return; }
       const tot = d.liq24h.long + d.liq24h.short || 1;
@@ -588,7 +589,7 @@
         "近24h爆仓：多单 " + fmtUsd(d.liq24h.long) + "（" + (100 - sp) + "%）· 空单 " +
         fmtUsd(d.liq24h.short) + "（" + sp + "%）" +
         (sp >= 60 ? "，空头爆仓为主，上涨挤压空单" : sp <= 40 ? "，多头爆仓为主，下跌挤压多单" : "，多空爆仓均衡");
-    } catch (e) { el.textContent = "清算数据拉取失败"; }
+    } catch (e) { el.textContent = "清算数据拉取失败（超时或网络问题），点币种按钮重试"; }
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest(".ws-liq-coin");
