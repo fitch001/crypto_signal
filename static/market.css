@@ -86,3 +86,9 @@
 .ws-grid-2 .ws-card{min-height:168px}
 #ws-liq-body{min-height:104px}
 .ws-row{min-height:30px;align-items:center}
+.ws-deriv-coin,.ws-deriv-del,#ws-deriv-go,#ws-deriv-go2{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#e2e8f0;border-radius:999px;padding:3px 12px;font-size:12px;cursor:pointer;transition:all .15s}
+.ws-deriv-coin:hover,#ws-deriv-go:hover,#ws-deriv-go2:hover{background:rgba(139,92,246,.25);border-color:rgba(139,92,246,.5)}
+.ws-deriv-del{padding:1px 8px;font-size:11px;color:#94a3b8}
+.ws-deriv-del:hover{background:rgba(244,63,94,.2);border-color:rgba(244,63,94,.5);color:#fda4af}
+#ws-deriv-input,#ws-deriv-input2{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:3px 10px;font-size:12px;color:#e2e8f0;outline:none;width:72px!important}
+#ws-deriv-input:focus,#ws-deriv-input2:focus{border-color:rgba(139,92,246,.6)}
