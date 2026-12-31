@@ -308,6 +308,17 @@
 
   function renderFeed(container) {
     const items = filteredWhales();
+    if (!items.length) {
+      const d = state.data || {};
+      const acts = (d.smartmoney && d.smartmoney.activity) || [];
+      const exs = d.exchanges || [];
+      container.innerHTML = `<div class="ws-card"><div class="ws-card-title">实时异动流（聪明钱动向 + 交易所资金流）</div>` +
+        acts.map((a) => `<div class="ws-row"><span>${esc(a.name)} <span class="ws-muted">${esc(a.board)}</span></span><span class="v">${a.side ? `<span class="${a.side === "多" ? "ws-bull" : "ws-bear"}">${a.side}头</span> ` : ""}${esc(a.reason)}</span></div>`).join("") +
+        exs.slice(0, 10).map((e) => { const net = e.outUsd - e.inUsd;
+          return `<div class="ws-row"><span><b>${esc(e.exchange)}</b> <span class="ws-muted">24h资金流</span></span><span class="v">流入 ${fmtUsd(e.inUsd)} · 流出 ${fmtUsd(e.outUsd)} · <span class="${net >= 0 ? "ws-bull" : "ws-bear"}">${net >= 0 ? "净流出" : "净流入"} ${fmtUsd(Math.abs(net))}</span></span></div>`; }).join("") +
+        (acts.length || exs.length ? "" : `<div class="ws-muted">暂无数据</div>`) + `</div>`;
+      return;
+    }
     container.innerHTML = `
       <div class="ws-card">
         <div class="ws-card-title">实时巨鲸异动流（当前 ${items.length} 条${state.filterNoise ? " · 已过滤内部/做市噪音" : ""}）</div>
