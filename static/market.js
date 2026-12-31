@@ -240,6 +240,17 @@
             : esc((d.exflow && d.exflow.error) || "暂无数据")
         }</div>
       </div>
+      <div class="ws-card" style="margin-top:12px;">
+        <div class="ws-card-title">清算热力（Blockmetric 真实仓位）
+          <span style="float:right;">
+            ${["BTC","ETH","SOL","HYPE"].map((c) =>
+              `<button class="ws-liq-coin" data-coin="${c}" style="margin-left:6px;">${c}</button>`).join("")}
+            <input id="ws-liq-input" placeholder="币种" style="width:64px;margin-left:6px;">
+            <button id="ws-liq-go">查</button>
+          </span>
+        </div>
+        <div id="ws-liq-body" class="ws-muted" style="font-size:13px;line-height:1.9;">加载中…</div>
+      </div>
       <div class="ws-grid-4">
         ${factors
           .map(
@@ -535,3 +546,37 @@
 
   window.WhaleScopeMarket = { mount, refresh: fetchMarket };
 })();
+
+  function fmtUsd(v) {
+    if (v >= 1e8) return (v / 1e8).toFixed(2) + "亿";
+    if (v >= 1e4) return (v / 1e4).toFixed(1) + "万";
+    return String(Math.round(v));
+  }
+  async function loadLiq(coin) {
+    const el = document.getElementById("ws-liq-body");
+    if (!el) return;
+    el.textContent = "加载中…";
+    try {
+      const r = await fetch("/api/market/liq?coin=" + encodeURIComponent(coin));
+      const d = await r.json();
+      if (d.error) { el.textContent = d.error; return; }
+      const tot = d.liq24h.long + d.liq24h.short || 1;
+      const sp = Math.round(d.liq24h.short / tot * 100);
+      el.innerHTML =
+        esc(d.coin) + " 当前 " + esc(d.mark) + (d.has_key ? "" : "（免Key试用额度，填Key后更稳）") + "<br>" +
+        "上方空单清算区：" + (d.above.length ? d.above.map((b) => esc(b.px) + " 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
+        "下方多单清算区：" + (d.below.length ? d.below.map((b) => esc(b.px) + " 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
+        "近24h爆仓：多单 " + fmtUsd(d.liq24h.long) + "（" + (100 - sp) + "%）· 空单 " +
+        fmtUsd(d.liq24h.short) + "（" + sp + "%）" +
+        (sp >= 60 ? "，空头爆仓为主，上涨挤压空单" : sp <= 40 ? "，多头爆仓为主，下跌挤压多单" : "，多空爆仓均衡");
+    } catch (e) { el.textContent = "清算数据拉取失败"; }
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".ws-liq-coin");
+    if (b) loadLiq(b.dataset.coin);
+    if (e.target.id === "ws-liq-go") {
+      const v = document.getElementById("ws-liq-input").value.trim();
+      if (v) loadLiq(v.toUpperCase());
+    }
+  });
+  setTimeout(() => loadLiq("ETH"), 800);

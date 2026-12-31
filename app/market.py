@@ -320,6 +320,46 @@ def _exflow(cfg):
     return out
 
 
+_LIQ_CACHE = {}
+
+
+def liquidation(coin="ETH"):
+    """Blockmetric 清算地图+24h爆仓（免费 Key，免 Key 走试用额度）。
+    真实仓位爆仓价汇总，只展示。30 分钟缓存/币种。"""
+    import time as _t
+    coin = (coin or "ETH").upper()[:12]
+    hit = _LIQ_CACHE.get(coin)
+    if hit and _t.time() - hit[0] < 1800:
+        return hit[1]
+    cfg = config.load()
+    key = (cfg.get("blockmetric_key") or "").strip()
+    hdr = {"Authorization": f"Bearer {key}"} if key else \
+        {"X-Blockmetric-Access": "public"}
+    lm = _get(f"https://api.blockmetric.io/v1/liqmap/{coin}", headers=hdr)
+    d = lm.get("data") or {}
+    mark = d.get("mark") or 0
+    buckets = d.get("buckets") or []
+    near = [b for b in buckets if mark and mark * 0.85 < b["px"] < mark * 1.15]
+    above = sorted([b for b in near if b["px"] > mark],
+                   key=lambda b: -b.get("shortUsd", 0))[:3]
+    below = sorted([b for b in near if b["px"] < mark],
+                   key=lambda b: -b.get("longUsd", 0))[:3]
+    sm = _get("https://api.blockmetric.io/v1/liquidations/summary?hours=24",
+              headers=hdr)
+    sd = sm.get("data") or {}
+    by_coin = {c["coin"]: c for c in sd.get("byCoin") or []}
+    c = by_coin.get(coin) or {}
+    out = {"coin": coin, "mark": mark, "has_key": bool(key),
+           "above": [{"px": b["px"], "usd": round(b.get("shortUsd", 0))}
+                     for b in above],
+           "below": [{"px": b["px"], "usd": round(b.get("longUsd", 0))}
+                     for b in below],
+           "liq24h": {"long": round(c.get("longUsd", 0)),
+                      "short": round(c.get("shortUsd", 0))}}
+    _LIQ_CACHE[coin] = (_t.time(), out)
+    return out
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()

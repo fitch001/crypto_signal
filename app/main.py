@@ -446,6 +446,15 @@ async def api_market_whales(active: int = 1, tf: str = "1h",
     return {"tf": tf, "count": len(items), "items": items}
 
 
+@app.get("/api/market/liq")
+async def api_market_liq(coin: str = "ETH"):
+    import asyncio
+    try:
+        return await asyncio.to_thread(market.liquidation, coin)
+    except Exception as e:
+        return {"error": f"清算数据拉取失败：{str(e)[:80]}"}
+
+
 @app.get("/api/market/status")
 async def api_market_status():
     from .market_pkg.scheduler import scheduler
@@ -586,7 +595,7 @@ async def post_chat(sid: str, request: Request):
 @app.get("/api/settings")
 async def get_settings():
     cfg = config.load()
-    for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password", "whale_alert_key", "coingecko_key", "etherscan_key", "cryptoetf_key"):
+    for k in ("llm_api_key", "tg_api_hash", "kol_password", "lan_password", "whale_alert_key", "coingecko_key", "etherscan_key", "cryptoetf_key", "blockmetric_key"):
         cfg[k] = "********" if cfg.get(k) else ""
     # v4.16: 旧 config.json 里的旧分析提示词不自动覆盖，设置页
     # 提供「恢复默认提示词（V2）」一键换新；这里下发默认文本与

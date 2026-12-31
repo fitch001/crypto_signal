@@ -908,6 +908,7 @@ form.settings label{color:#94a3b8}
       <label>CoinGecko Demo Key（可选）</label><input id="coingecko_key" type="password" placeholder="留空用免费公开限额">
       <label>Etherscan Key（可选）</label><input id="etherscan_key" type="password" placeholder="填了启用 ETH/USDT 大额转账">
       <label>CryptoETF Key（可选）</label><input id="cryptoetf_key" type="password" placeholder="cryptoetf.today 免费注册，ETF 每日净流入">
+      <label>Blockmetric Key（可选）</label><input id="blockmetric_key" type="password" placeholder="blockmetric.io 免费注册，清算热力/爆仓">
       <label>Whale Alert API Key（可选）</label><input id="whale_alert_key" type="password" placeholder="留空不启用；填了显示交易所流入/流出">
       <div class="sec">Windows 弹窗通知</div>
       <label>新信号弹窗</label><select id="notify_enabled"><option value="true">开</option><option value="false">关</option></select>
@@ -1556,7 +1557,7 @@ async function loadSettings(){const c=await(await fetch('/api/settings')).json()
  $('whale_alert_key').value=c.whale_alert_key||'';
  $('coingecko_key').value=c.coingecko_key||'';
  $('etherscan_key').value=c.etherscan_key||'';
- $('cryptoetf_key').value=c.cryptoetf_key||'';
+ $('cryptoetf_key').value=c.cryptoetf_key||'';$('blockmetric_key').value=c.blockmetric_key||'';
  dbRoleRows(c.debate_models);
  const ks=$('kol-login-status');if(ks&&(c.kol_cookie_source||c.kol_last_login_at))
   ks.textContent=kolLoginStatusText(c.kol_cookie_source,c.kol_last_login_at,'');}
@@ -1572,7 +1573,7 @@ function collect(){const o={};FIELDS.forEach(f=>o[f]=$(f).value);
  o.whale_alert_key=$('whale_alert_key').value;
  o.coingecko_key=$('coingecko_key').value;
  o.etherscan_key=$('etherscan_key').value;
- o.cryptoetf_key=$('cryptoetf_key').value;
+ o.cryptoetf_key=$('cryptoetf_key').value;o.blockmetric_key=$('blockmetric_key').value;
  o.debate_models=dbCollectRoles();return o;}
 async function saveSettings(){
  const btn=$('save-settings-btn');
