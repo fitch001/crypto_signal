@@ -218,6 +218,15 @@
           )
           .join("")}
       </div>
+
+      <div class="ws-card" style="margin-top:12px;">
+        <div class="ws-card-title">衍生品拥挤度（OKX 合约）</div>
+        ${["BTC","ETH"].map((c)=>{const x=(d.derivatives||{})[c]||{};
+          const px=x.px_change_1h, oi=x.oi_change_1h;
+          const quad=(px==null||oi==null)?"":px>=0&&oi>=0?"价涨+OI涨 · 新多进场":px>=0?"价涨+OI跌 · 空头回补":oi>=0?"价跌+OI涨 · 新空进场":"价跌+OI跌 · 多头离场";
+          const fund=x.funding; const extreme=fund!=null&&(fund>0.05||fund<-0.02);
+          return `<div class="ws-row"><span><b>${c}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme?"ws-bear":fund>=0?"ws-bull":"ws-bear"}">${fund!=null?fund.toFixed(4)+"%":"—"}${extreme?" ⚠极端":""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi!=null?(oi>=0?"+":"")+oi.toFixed(2)+"%":"—"}) · 多空比 ${x.ls_ratio!=null?x.ls_ratio.toFixed(2):"—"}</span></div>`;}).join("")}
+      </div>
       <div class="ws-grid-2">
       <div class="ws-card">
         <div class="ws-card-title">清算热力（Blockmetric 真实仓位）
@@ -247,6 +256,9 @@
       <div class="ws-grid-2">
       <div class="ws-card">
         <div class="ws-card-title">聪明钱动向（web3smartmoney 快照对比，非实时成交）</div>
+        ${(()=>{const acts=(d.smartmoney&&d.smartmoney.activity||[]).slice(0,6);let net=0;
+          acts.forEach((a)=>{const mm=String(a.reason).match(/([+-])\$([\d.]+)M/);if(mm&&a.side)net+=(a.side==="多"?1:-1)*(mm[1]==="+"?1:-1)*parseFloat(mm[2]);});
+          return acts.length?`<div class="ws-row"><span class="ws-muted">近 ${acts.length} 条净额</span><span class="v ${net>=0?"ws-bull":"ws-bear"}">${net>=0?"净多":"净空"} $${Math.abs(net).toFixed(1)}M</span></div>`:"";})()}
         <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
           d.smartmoney && d.smartmoney.activity && d.smartmoney.activity.length
             ? d.smartmoney.activity.slice(0,6).map((a) =>
@@ -550,6 +562,14 @@
     if (v >= 1e4) return (v / 1e4).toFixed(1) + "万";
     return String(Math.round(v));
   }
+  function liqBars(list, side, color) {
+    if (!list || !list.length) return `<div class="ws-muted">${side}单清算区：近价无</div>`;
+    const max = Math.max(...list.map((b) => b.usd)) || 1;
+    return list.map((b) => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;">
+      <span style="width:118px;text-align:right;font-variant-numeric:tabular-nums;">${side} ${esc(b.px)} <span class="ws-muted">${b.dist > 0 ? "+" : ""}${b.dist}%</span></span>
+      <span style="flex:1;background:rgba(255,255,255,.06);border-radius:4px;height:14px;"><span style="display:block;height:14px;border-radius:4px;background:${color};opacity:.75;width:${Math.max(4, b.usd / max * 100)}%"></span></span>
+      <span style="width:76px;font-variant-numeric:tabular-nums;">${fmtUsd(b.usd)}</span></div>`).join("");
+  }
   async function loadLiq(coin) {
     const el = document.getElementById("ws-liq-body");
     if (!el) return;
@@ -562,8 +582,7 @@
       const sp = Math.round(d.liq24h.short / tot * 100);
       el.innerHTML =
         esc(d.coin) + " 当前 " + esc(d.mark) + (d.has_key ? "" : "（免Key试用额度，填Key后更稳）") + "<br>" +
-        "上方空单清算区：" + (d.above.length ? d.above.map((b) => esc(b.px) + " (+" + b.dist + "%) 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
-        "下方多单清算区：" + (d.below.length ? d.below.map((b) => esc(b.px) + " (" + b.dist + "%) 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
+        liqBars(d.above, "空", "#f87171") + liqBars(d.below, "多", "#34d399") +
         "近24h爆仓：多单 " + fmtUsd(d.liq24h.long) + "（" + (100 - sp) + "%）· 空单 " +
         fmtUsd(d.liq24h.short) + "（" + sp + "%）" +
         (sp >= 60 ? "，空头爆仓为主，上涨挤压空单" : sp <= 40 ? "，多头爆仓为主，下跌挤压多单" : "，多空爆仓均衡");

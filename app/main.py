@@ -452,7 +452,12 @@ async def api_market_liq(coin: str = "ETH"):
     try:
         return await asyncio.to_thread(market.liquidation, coin)
     except Exception as e:
-        msg = "免Key试用额度已用完，去设置页填 Blockmetric Key 后可用" if "401" in str(e) else f"清算数据拉取失败：{str(e)[:80]}"
+        has_key = bool((config.load().get("blockmetric_key") or "").strip())
+        if "401" in str(e) or "403" in str(e):
+            msg = ("Blockmetric Key 被拒（401）：检查设置页 Key 是否填对/已保存，或去 blockmetric.io 重新创建" if has_key
+                   else "免Key试用额度已用完，去设置页填 Blockmetric Key 后可用")
+        else:
+            msg = f"清算数据拉取失败：{str(e)[:80]}"
         return {"error": msg}
 
 

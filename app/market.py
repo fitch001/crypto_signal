@@ -67,6 +67,13 @@ def _derivatives():
                       params={"ccy": coin, "period": "1H"})["data"]
             d["ls_ratio"] = float(ls[0][1]) if ls else None
             try:
+                cd = _get("https://www.okx.com/api/v5/market/candles",
+                          params={"instId": f"{coin}-USDT-SWAP", "bar": "1H", "limit": 2})["data"]
+                if len(cd) > 1 and float(cd[1][4]):
+                    d["px_change_1h"] = (float(cd[0][4]) / float(cd[1][4]) - 1) * 100
+            except Exception:
+                pass
+            try:
                 oih = _get("https://www.okx.com/api/v5/rubik/stat/"
                            "contracts/open-interest-volume",
                            params={"ccy": coin, "period": "1H"})["data"]
