@@ -66,3 +66,23 @@
 .ws-toggle-label::after{content:"";position:absolute;left:2px;top:50%;transform:translateY(-50%);width:15px;height:15px;border-radius:50%;background:#94a3b8;transition:all .15s}
 .ws-toggle-label:has(input:checked)::before{background:var(--ws-grad)}
 .ws-toggle-label:has(input:checked)::after{left:17px;background:#fff}
+/* v5.08 bento/flat redesign */
+.ws-shell{grid-template-columns:1fr}
+.ws-sidebar{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 14px;position:static;padding:8px 12px;border-radius:14px}
+.ws-sidebar>div{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ws-nav-group-title{padding:0 4px 0 0}
+.ws-nav-btn{width:auto;padding:6px 12px;border-radius:999px}
+.ws-nav-btn.active{background:rgba(167,139,250,.16);color:#c4b5fd;box-shadow:none}
+.ws-card{backdrop-filter:none;background:rgba(255,255,255,.03);border-radius:14px}
+.ws-card-title::before{display:none}
+.ws-topbar{border-radius:14px;backdrop-filter:none;background:rgba(255,255,255,.03)}
+.ws-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.ws-grid-4{margin-top:12px}
+.ws-grid-4:first-child{margin-top:0}
+@media (max-width:960px){.ws-grid-2{grid-template-columns:1fr}}
+.ws-shell{min-height:0}
+.ws-card-title{flex-wrap:wrap}
+.ws-grid-4 .ws-card{min-height:92px}
+.ws-grid-2 .ws-card{min-height:168px}
+#ws-liq-body{min-height:104px}
+.ws-row{min-height:30px;align-items:center}

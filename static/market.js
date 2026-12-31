@@ -23,7 +23,6 @@
       items: [
         { id: "overview", label: "总览研判" },
         { id: "feed", label: "实时异动流" },
-        { id: "charts", label: "图表分析" },
       ],
     },
     {
@@ -205,50 +204,6 @@
         </div>
       </div>
 
-      <div class="ws-card" style="margin-top:12px;">
-        <div class="ws-card-title">清算热力（Blockmetric 真实仓位）
-          <span style="float:right;">
-            ${["BTC","ETH","SOL","HYPE"].map((c) =>
-              `<button class="ws-liq-coin" data-coin="${c}" style="margin-left:6px;">${c}</button>`).join("")}
-            <input id="ws-liq-input" placeholder="币种" style="width:64px;margin-left:6px;">
-            <button id="ws-liq-go">查</button>
-          </span>
-        </div>
-        <div id="ws-liq-body" class="ws-muted" style="font-size:13px;line-height:1.9;">加载中…</div>
-      </div>
-      <div class="ws-card" style="margin-top:12px;">
-        <div class="ws-card-title">ETF 资金流（美股收盘后日更，非实时）</div>
-        ${d.etf && d.etf.assets
-          ? d.etf.assets.map((a) =>
-              `<div class="ws-row"><span>${esc(a.symbol)} <span class="ws-muted">${esc(a.date)}</span></span><span class="v ${a.netFlowUsdM >= 0 ? "ws-bull" : "ws-bear"}">${a.netFlowUsdM >= 0 ? "+" : ""}$${Number(a.netFlowUsdM).toFixed(1)}M</span></div>`
-            ).join("") +
-            (d.etf.bitcoin && d.etf.bitcoin.funds
-              ? d.etf.bitcoin.funds.slice(0, 4).map((f) =>
-                  `<div class="ws-row"><span class="ws-muted">${esc(f.ticker)}</span><span class="v ${f.netFlowUsdM >= 0 ? "ws-bull" : "ws-bear"}">${f.netFlowUsdM >= 0 ? "+" : ""}$${Number(f.netFlowUsdM || 0).toFixed(1)}M</span></div>`
-                ).join("")
-              : "")
-          : `<div class="ws-muted">${esc((d.etf && d.etf.error) || "暂未接入")}</div>`}
-      </div>
-      <div class="ws-card" style="margin-top:12px;">
-        <div class="ws-card-title">聪明钱动向（web3smartmoney 快照对比，非实时成交）</div>
-        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
-          d.smartmoney && d.smartmoney.activity && d.smartmoney.activity.length
-            ? d.smartmoney.activity.slice(0,6).map((a) =>
-                `<div class="ws-row"><span>${esc(a.name)} <span class="ws-muted">${esc(a.board)}</span></span><span class="v">${esc(a.reason)}</span></div>`
-              ).join("")
-            : esc((d.smartmoney && d.smartmoney.error) || "暂无数据")
-        }</div>
-      </div>
-      <div class="ws-card" style="margin-top:12px;">
-        <div class="ws-card-title">交易所净流向（Coin Metrics 日频，T+1，正=净流入交易所）</div>
-        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
-          d.exflow && d.exflow.assets && d.exflow.assets.length
-            ? d.exflow.assets.map((a) =>
-                `<div class="ws-row"><span>${esc(a.symbol)} <span class="ws-muted">${esc(a.date)}</span></span><span class="v">当日 <span class="${a.net1d >= 0 ? "ws-bear" : "ws-bull"}">${a.net1d >= 0 ? "+" : ""}${a.net1d}</span> · 7日 <span class="${a.net7d >= 0 ? "ws-bear" : "ws-bull"}">${a.net7d >= 0 ? "+" : ""}${a.net7d}</span> · 30日 <span class="${a.net30d >= 0 ? "ws-bear" : "ws-bull"}">${a.net30d >= 0 ? "+" : ""}${a.net30d}</span> · 存量 ${Number(a.supply).toLocaleString()}</span></div>`
-              ).join("")
-            : esc((d.exflow && d.exflow.error) || "暂无数据")
-        }</div>
-      </div>
       <div class="ws-grid-4">
         ${factors
           .map(
@@ -262,6 +217,54 @@
           </div>`
           )
           .join("")}
+      </div>
+      <div class="ws-grid-2">
+      <div class="ws-card">
+        <div class="ws-card-title">清算热力（Blockmetric 真实仓位）
+          <span style="float:right;">
+            ${["BTC","ETH","SOL","HYPE"].map((c) =>
+              `<button class="ws-liq-coin" data-coin="${c}" style="margin-left:6px;">${c}</button>`).join("")}
+            <input id="ws-liq-input" placeholder="币种" style="width:64px;margin-left:6px;">
+            <button id="ws-liq-go">查</button>
+          </span>
+        </div>
+        <div id="ws-liq-body" class="ws-muted" style="font-size:13px;line-height:1.9;">加载中…</div>
+      </div>
+      <div class="ws-card">
+        <div class="ws-card-title">ETF 资金流（美股收盘后日更，非实时）</div>
+        ${d.etf && d.etf.assets
+          ? d.etf.assets.map((a) =>
+              `<div class="ws-row"><span>${esc(a.symbol)} <span class="ws-muted">${esc(a.date)}</span></span><span class="v ${a.netFlowUsdM >= 0 ? "ws-bull" : "ws-bear"}">${a.netFlowUsdM >= 0 ? "+" : ""}$${Number(a.netFlowUsdM).toFixed(1)}M</span></div>`
+            ).join("") +
+            (d.etf.bitcoin && d.etf.bitcoin.funds
+              ? d.etf.bitcoin.funds.slice(0, 4).map((f) =>
+                  `<div class="ws-row"><span class="ws-muted">${esc(f.ticker)}</span><span class="v ${f.netFlowUsdM >= 0 ? "ws-bull" : "ws-bear"}">${f.netFlowUsdM >= 0 ? "+" : ""}$${Number(f.netFlowUsdM || 0).toFixed(1)}M</span></div>`
+                ).join("")
+              : "")
+          : `<div class="ws-muted">${esc((d.etf && d.etf.error) || "暂未接入")}</div>`}
+      </div>
+      </div>
+      <div class="ws-grid-2">
+      <div class="ws-card">
+        <div class="ws-card-title">聪明钱动向（web3smartmoney 快照对比，非实时成交）</div>
+        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
+          d.smartmoney && d.smartmoney.activity && d.smartmoney.activity.length
+            ? d.smartmoney.activity.slice(0,6).map((a) =>
+                `<div class="ws-row"><span>${esc(a.name)} <span class="ws-muted">${esc(a.board)}</span></span><span class="v">${a.side?`<span class="${a.side==="多"?"ws-bull":"ws-bear"}">${a.side}头</span> `:""}${esc(a.reason)}</span></div>`
+              ).join("")
+            : esc((d.smartmoney && d.smartmoney.error) || "暂无数据")
+        }</div>
+      </div>
+      <div class="ws-card">
+        <div class="ws-card-title">交易所净流向（Coin Metrics 日频，T+1，正=净流入交易所）</div>
+        <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
+          d.exflow && d.exflow.assets && d.exflow.assets.length
+            ? d.exflow.assets.map((a) =>
+                `<div class="ws-row"><span>${esc(a.symbol)} <span class="ws-muted">${esc(a.date)}</span></span><span class="v">当日 <span class="${a.net1d >= 0 ? "ws-bear" : "ws-bull"}">${a.net1d >= 0 ? "+" : ""}${a.net1d}</span> · 7日 <span class="${a.net7d >= 0 ? "ws-bear" : "ws-bull"}">${a.net7d >= 0 ? "+" : ""}${a.net7d}</span> · 30日 <span class="${a.net30d >= 0 ? "ws-bear" : "ws-bull"}">${a.net30d >= 0 ? "+" : ""}${a.net30d}</span> · 存量 ${Number(a.supply).toLocaleString()}</span></div>`
+              ).join("")
+            : esc((d.exflow && d.exflow.error) || "暂无数据")
+        }</div>
+      </div>
       </div>
     `;
   }
@@ -436,9 +439,6 @@
       case "rules":
         renderRules(body);
         break;
-      case "charts":
-        renderPlaceholder(body, "图表分析", "可在此挂载本地 Chart.js 图表（与现有 Lightweight Charts 互不冲突），随顶部 1H/24H 全局周期联动。");
-        break;
       case "derivatives": {
         const dv = (state.data && state.data.derivatives) || {};
         body.innerHTML = `<div class="ws-card"><div class="ws-card-title">衍生品与宏观（OKX）</div>
@@ -562,8 +562,8 @@
       const sp = Math.round(d.liq24h.short / tot * 100);
       el.innerHTML =
         esc(d.coin) + " 当前 " + esc(d.mark) + (d.has_key ? "" : "（免Key试用额度，填Key后更稳）") + "<br>" +
-        "上方空单清算区：" + (d.above.length ? d.above.map((b) => esc(b.px) + " 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
-        "下方多单清算区：" + (d.below.length ? d.below.map((b) => esc(b.px) + " 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
+        "上方空单清算区：" + (d.above.length ? d.above.map((b) => esc(b.px) + " (+" + b.dist + "%) 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
+        "下方多单清算区：" + (d.below.length ? d.below.map((b) => esc(b.px) + " (" + b.dist + "%) 约" + fmtUsd(b.usd)).join(" · ") : "近价无") + "<br>" +
         "近24h爆仓：多单 " + fmtUsd(d.liq24h.long) + "（" + (100 - sp) + "%）· 空单 " +
         fmtUsd(d.liq24h.short) + "（" + sp + "%）" +
         (sp >= 60 ? "，空头爆仓为主，上涨挤压空单" : sp <= 40 ? "，多头爆仓为主，下跌挤压多单" : "，多空爆仓均衡");

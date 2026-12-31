@@ -452,7 +452,8 @@ async def api_market_liq(coin: str = "ETH"):
     try:
         return await asyncio.to_thread(market.liquidation, coin)
     except Exception as e:
-        return {"error": f"清算数据拉取失败：{str(e)[:80]}"}
+        msg = "免Key试用额度已用完，去设置页填 Blockmetric Key 后可用" if "401" in str(e) else f"清算数据拉取失败：{str(e)[:80]}"
+        return {"error": msg}
 
 
 @app.get("/api/market/status")

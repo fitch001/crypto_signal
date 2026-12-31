@@ -271,10 +271,15 @@ def _smartmoney(cfg):
     if _SM_CACHE["data"] and _t.time() - _SM_CACHE["at"] < 3600:
         return _SM_CACHE["data"]
     d = _get("https://web3smartmoney.com/hub/overview.json")
-    acts = [{"name": a.get("name") or a.get("handle") or "",
-             "symbol": a.get("symbol") or "", "reason": a.get("reason") or "",
-             "board": a.get("board") or "", "at": str(a.get("at") or "")[:16]}
-            for a in (d.get("activity") or [])[:12]]
+    src = d.get("traders") or d.get("activity") or []
+    acts = []
+    for a in src[:12]:
+        reason = a.get("reason") or ""
+        side = "多" if " 多 " in reason or reason.rstrip().endswith("多") else "空" if " 空 " in reason else ""
+        acts.append({"name": (a.get("name") or a.get("handle") or "")[:24],
+             "symbol": a.get("symbol") or a.get("context") or "", "reason": reason.replace("相对上一快照", ""),
+             "side": side, "board": a.get("board") or "/".join(a.get("boards") or []),
+             "at": str(a.get("at") or "")[:16]})
     out = {"activity": acts, "hints": (d.get("hints") or [])[:1]}
     _SM_CACHE.update(at=_t.time(), data=out)
     return out
@@ -339,20 +344,23 @@ def liquidation(coin="ETH"):
     d = lm.get("data") or {}
     mark = d.get("mark") or 0
     buckets = d.get("buckets") or []
-    near = [b for b in buckets if mark and mark * 0.85 < b["px"] < mark * 1.15]
+    near = [b for b in buckets if mark and mark * 0.94 < b["px"] < mark * 1.06] or [b for b in buckets if mark and mark * 0.9 < b["px"] < mark * 1.1]
     above = sorted([b for b in near if b["px"] > mark],
                    key=lambda b: -b.get("shortUsd", 0))[:3]
     below = sorted([b for b in near if b["px"] < mark],
                    key=lambda b: -b.get("longUsd", 0))[:3]
-    sm = _get("https://api.blockmetric.io/v1/liquidations/summary?hours=24",
-              headers=hdr)
-    sd = sm.get("data") or {}
+    try:
+        sm = _get("https://api.blockmetric.io/v1/liquidations/summary?hours=24",
+                  headers=hdr)
+        sd = sm.get("data") or {}
+    except Exception:
+        sd = {}
     by_coin = {c["coin"]: c for c in sd.get("byCoin") or []}
     c = by_coin.get(coin) or {}
     out = {"coin": coin, "mark": mark, "has_key": bool(key),
-           "above": [{"px": b["px"], "usd": round(b.get("shortUsd", 0))}
+           "above": [{"px": b["px"], "usd": round(b.get("shortUsd", 0)), "dist": round((b["px"]/mark-1)*100,1) if mark else 0}
                      for b in above],
-           "below": [{"px": b["px"], "usd": round(b.get("longUsd", 0))}
+           "below": [{"px": b["px"], "usd": round(b.get("longUsd", 0)), "dist": round((b["px"]/mark-1)*100,1) if mark else 0}
                      for b in below],
            "liq24h": {"long": round(c.get("longUsd", 0)),
                       "short": round(c.get("shortUsd", 0))}}
