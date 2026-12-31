@@ -1485,7 +1485,7 @@ assert _html10.count("initYZoom(box,()") == 3  # 主图+RSI+MACD
 print("v4.15 Y-axis wheel zoom hooks ok")
 
 # v4.16: 分析提示词 V2 + 指标数据喂入 + 卡片新字段
-assert state.VERSION == "5.12", state.VERSION
+assert state.VERSION == "5.13", state.VERSION
 _prompt = config.DEFAULT_PROMPT
 for _field in ("side", "market_state", "verdict", "score", "confidence",
                "reason", "risk", "entry_status", "suggested_entry",
@@ -2023,5 +2023,15 @@ _script36 = open(os.path.join(os.path.dirname(os.path.dirname(
     encoding="utf-8").read()
 assert "parseMsgTime" in _script36 and "ts: parseMsgTime" in _script36
 print("v4.36 message time ok")
+
+
+# v5.13 market.js 健壮性守卫：mount 外函数不得引用 mount 内 state
+_mjs = open(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "static", "market.js"), encoding="utf-8").read()
+_mount_at = _mjs.index("function mount")
+_outside = _mjs[:_mount_at] + _mjs[_mjs.index("  async function loadLiq"):]
+assert "state." not in _outside.split("async function loadLiq")[1].split("document.addEventListener")[0], "loadLiq 引用了 mount 内 state"
+assert "loadLiq(window.__wsLiqCoin" in _mjs
+print("v5.13 market.js scope guard ok")
 
 print("ALL SELFTESTS PASSED")

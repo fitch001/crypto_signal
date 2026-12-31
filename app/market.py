@@ -375,6 +375,36 @@ def liquidation(coin="ETH"):
     return out
 
 
+_EF_CACHE = {"at": 0, "data": None}
+
+def _exchange_flows(cfg):
+    """Blockmetric 交易所资金流（需 Key，30 分钟缓存）。返回 (inflow_usd, outflow_usd)。"""
+    import time as _t
+    if _EF_CACHE["data"] and _t.time() - _EF_CACHE["at"] < 1800:
+        return _EF_CACHE["data"]
+    key = (cfg.get("blockmetric_key") or "").strip()
+    if not key:
+        return (0.0, 0.0)
+    d = _get("https://api.blockmetric.io/v1/exchange-flows?hours=24",
+             headers={"Authorization": f"Bearer {key}"})
+    data = d.get("data") or d
+    inflow = outflow = 0.0
+    rows = []
+    if isinstance(data, dict):
+        rows = data.get("exchanges") or data.get("coins") or data.get("flows") or []
+        inflow = float(data.get("inflowUsd") or data.get("inflow") or 0)
+        outflow = float(data.get("outflowUsd") or data.get("outflow") or 0)
+    elif isinstance(data, list):
+        rows = data
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict):
+            inflow += float(r.get("inflowUsd") or r.get("inflow") or 0)
+            outflow += float(r.get("outflowUsd") or r.get("outflow") or 0)
+    out = (inflow, outflow)
+    _EF_CACHE.update(at=_t.time(), data=out)
+    return out
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()
@@ -417,6 +447,11 @@ def snapshot(active=True, tf="1h"):
                 inflow += i.get("usd") or 0
             elif flow["direction"] == "out":
                 outflow += i.get("usd") or 0
+    if not (inflow or outflow):
+        try:
+            inflow, outflow = _exchange_flows(cfg)
+        except Exception:
+            pass
     dv = data.get("derivatives") or {}
     m = data.get("macro") or {}
     data["verdict"] = verdict_pkg.compute_verdict(
