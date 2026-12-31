@@ -59,3 +59,10 @@
 .ws-toggle-label input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#94a3b8;transition:all .15s}
 .ws-toggle-label input[type=checkbox]:checked{background:var(--ws-grad)}
 .ws-toggle-label input[type=checkbox]:checked::after{left:17px;background:#fff}
+.ws-toggle-label input[type=checkbox]{width:34px!important;height:19px!important;padding:0!important;margin:0!important;min-width:34px}
+.ws-toggle-label{position:relative;padding-left:42px}
+.ws-toggle-label input[type=checkbox]{position:absolute;opacity:0;width:0!important;height:0!important}
+.ws-toggle-label::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:34px;height:19px;border-radius:999px;background:rgba(255,255,255,.14);transition:background .15s}
+.ws-toggle-label::after{content:"";position:absolute;left:2px;top:50%;transform:translateY(-50%);width:15px;height:15px;border-radius:50%;background:#94a3b8;transition:all .15s}
+.ws-toggle-label:has(input:checked)::before{background:var(--ws-grad)}
+.ws-toggle-label:has(input:checked)::after{left:17px;background:#fff}
