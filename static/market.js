@@ -282,6 +282,30 @@
     loadLiq(window.__wsLiqCoin || "ETH");
   }
 
+
+  function renderInsights(container) {
+    const d = state.data || {}; const v = d.verdict || {};
+    const lines = [];
+    lines.push(`综合研判 ${v.score ?? "—"} 分（${esc(v.label || "")}），置信度 ${v.confidence ?? 0}%，数据覆盖率 ${v.coverage_pct ?? 0}%。`);
+    (v.factors || []).forEach((f) => {
+      lines.push(f.available ? `${esc(f.name)}：${f.score} 分。${esc(f.note || "")}` : `${esc(f.name)}：未接入，该因子权重已自动分给其他因子。`);
+    });
+    const dv = d.derivatives || {};
+    ["BTC", "ETH"].forEach((c) => { const x = dv[c] || {};
+      if (x.funding != null) lines.push(`${c} 合约：资金费率 ${x.funding.toFixed(4)}%（${x.funding > 0.05 ? "多头过热，警惕挤压" : x.funding < -0.02 ? "空头过热，警惕反弹挤压" : "费率正常"}），多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"}，OI 1h ${x.oi_change_1h != null ? x.oi_change_1h.toFixed(2) + "%" : "—"}。`);
+    });
+    const acts = (d.smartmoney && d.smartmoney.activity || []).slice(0, 6);
+    if (acts.length) { let net = 0; acts.forEach((a) => { const mm = String(a.reason).match(/([+-])\$([\d.]+)M/); if (mm && a.side) net += (a.side === "多" ? 1 : -1) * (mm[1] === "+" ? 1 : -1) * parseFloat(mm[2]); });
+      lines.push(`聪明钱近 ${acts.length} 条动向净额：${net >= 0 ? "净多" : "净空"} $${Math.abs(net).toFixed(1)}M，大户${net >= 0 ? "偏多" : "偏空"}。`); }
+    if (d.etf && d.etf.assets) { const b = d.etf.assets[0];
+      if (b) lines.push(`ETF 最新（${esc(b.date)}）：${esc(b.symbol)} 净${b.netFlowUsdM >= 0 ? "流入" : "流出"} $${Math.abs(b.netFlowUsdM).toFixed(1)}M，机构${b.netFlowUsdM >= 0 ? "在买" : "在卖"}。`); }
+    if (d.exflow && d.exflow.assets && d.exflow.assets[0]) { const a = d.exflow.assets[0];
+      lines.push(`交易所净流向（Coin Metrics 日频）：BTC 当日 ${a.net1d >= 0 ? "净流入" : "净流出"} ${Math.abs(a.net1d)} 枚，7 日 ${a.net7d >= 0 ? "净流入" : "净流出"} ${Math.abs(a.net7d)} 枚。`); }
+    lines.push("以上为程序按当前数据自动生成的判读，只展示不构成交易建议；合约决策以你的盘面为准。");
+    container.innerHTML = `<div class="ws-card"><div class="ws-card-title">深度解读（自动生成）</div>` +
+      lines.map((s) => `<div style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:13.5px;line-height:1.7;">${s}</div>`).join("") + `</div>`;
+  }
+
   function renderFeed(container) {
     const items = filteredWhales();
     container.innerHTML = `
@@ -478,7 +502,7 @@
         renderLeaderboard(body);
         break;
       case "insights":
-        renderPlaceholder(body, "深度解读", "展示四维加权研判摘要与历史快照报告弹窗。");
+        renderInsights(body);
         break;
       case "api":
         body.innerHTML = `<div class="ws-card"><div class="ws-card-title">API 接入与配额监控</div>
