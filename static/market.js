@@ -279,7 +279,7 @@
       </div>
       </div>
     `;
-    loadLiq(state.liqCoin || "ETH");
+    loadLiq(window.__wsLiqCoin || "ETH");
   }
 
   function renderFeed(container) {
@@ -572,7 +572,7 @@
       <span style="width:76px;font-variant-numeric:tabular-nums;">${fmtUsd(b.usd)}</span></div>`).join("");
   }
   async function loadLiq(coin) {
-    state.liqCoin = coin;
+    window.__wsLiqCoin = coin;
     const el = document.getElementById("ws-liq-body");
     if (!el) return;
     el.textContent = "加载中…";
