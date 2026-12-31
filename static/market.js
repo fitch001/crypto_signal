@@ -226,6 +226,7 @@
           const quad=(px==null||oi==null)?"":px>=0&&oi>=0?"价涨+OI涨 · 新多进场":px>=0?"价涨+OI跌 · 空头回补":oi>=0?"价跌+OI涨 · 新空进场":"价跌+OI跌 · 多头离场";
           const fund=x.funding; const extreme=fund!=null&&(fund>0.05||fund<-0.02);
           return `<div class="ws-row"><span><b>${c}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme?"ws-bear":fund>=0?"ws-bull":"ws-bear"}">${fund!=null?fund.toFixed(4)+"%":"—"}${extreme?" ⚠极端":""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi!=null?(oi>=0?"+":"")+oi.toFixed(2)+"%":"—"}) · 多空比 ${x.ls_ratio!=null?x.ls_ratio.toFixed(2):"—"}</span></div>`;}).join("")}
+        <div id="ws-deriv-extra"></div>
       </div>
       <div class="ws-grid-2">
       <div class="ws-card">
@@ -280,6 +281,7 @@
       </div>
     `;
     loadLiq(window.__wsLiqCoin || "ETH");
+    loadDerivExtra();
   }
 
 
@@ -617,6 +619,23 @@
       <span style="flex:1;background:rgba(255,255,255,.06);border-radius:4px;height:14px;"><span style="display:block;height:14px;border-radius:4px;background:${color};opacity:.75;width:${Math.max(4, b.usd / max * 100)}%"></span></span>
       <span style="width:76px;font-variant-numeric:tabular-nums;">${fmtUsd(b.usd)}</span></div>`).join("");
   }
+  function derivCoins() { try { return JSON.parse(localStorage.getItem("wsDerivCoins") || "[]"); } catch (e) { return []; } }
+  function saveDerivCoin(coin) { const l = derivCoins(); if (!l.includes(coin)) { l.push(coin); localStorage.setItem("wsDerivCoins", JSON.stringify(l)); } }
+  async function derivRow(coin) {
+    const r = await fetch("/api/market/deriv?coin=" + encodeURIComponent(coin));
+    const x = await r.json();
+    if (x.error) return `<div class="ws-row"><span><b>${esc(coin)}</b></span><span class="v ws-muted">${esc(x.error)} <button class="ws-deriv-del" data-coin="${esc(coin)}">删</button></span></div>`;
+    const px = x.px_change_1h, oi = x.oi_change_1h;
+    const quad = (px == null || oi == null) ? "" : px >= 0 && oi >= 0 ? "价涨+OI涨 · 新多进场" : px >= 0 ? "价涨+OI跌 · 空头回补" : oi >= 0 ? "价跌+OI涨 · 新空进场" : "价跌+OI跌 · 多头离场";
+    return `<div class="ws-row"><span><b>${esc(x.coin)}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 ${x.funding != null ? x.funding.toFixed(4) + "%" : "—"} · OI ${fmtUsd(x.oi_usd)} (${oi != null ? (oi >= 0 ? "+" : "") + oi.toFixed(2) + "%" : "—"}) · 多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"} <button class="ws-deriv-del" data-coin="${esc(x.coin)}">删</button></span></div>`;
+  }
+  async function loadDerivExtra() {
+    const el = document.getElementById("ws-deriv-extra");
+    if (!el) return;
+    const coins = derivCoins();
+    if (!coins.length) { el.innerHTML = ""; return; }
+    el.innerHTML = (await Promise.all(coins.map(derivRow))).join("");
+  }
   async function loadDeriv(coin) {
     const el = document.getElementById("ws-deriv-body");
     if (!el) return;
@@ -625,6 +644,7 @@
       const r = await fetch("/api/market/deriv?coin=" + encodeURIComponent(coin));
       const x = await r.json();
       if (x.error) { el.textContent = x.error; return; }
+      saveDerivCoin(x.coin);
       const px = x.px_change_1h, oi = x.oi_change_1h;
       const quad = (px == null || oi == null) ? "" : px >= 0 && oi >= 0 ? "价涨+OI涨 · 新多进场" : px >= 0 ? "价涨+OI跌 · 空头回补" : oi >= 0 ? "价跌+OI涨 · 新空进场" : "价跌+OI跌 · 多头离场";
       el.innerHTML = `<div class="ws-row"><span><b>${esc(x.coin)}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 ${x.funding != null ? x.funding.toFixed(4) + "%" : "—"} · OI ${fmtUsd(x.oi_usd)} (${oi != null ? (oi >= 0 ? "+" : "") + oi.toFixed(2) + "%" : "—"}) · 多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"} · 多单爆仓 ${fmtUsd(x.liq_long)} · 空单爆仓 ${fmtUsd(x.liq_short)}</span></div>`;
@@ -653,6 +673,8 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest(".ws-liq-coin");
     if (b) loadLiq(b.dataset.coin);
+    const del = e.target.closest && e.target.closest(".ws-deriv-del");
+    if (del) { localStorage.setItem("wsDerivCoins", JSON.stringify(derivCoins().filter((c) => c !== del.dataset.coin))); loadDerivExtra(); const b2 = document.getElementById("ws-deriv-body"); if (b2) b2.innerHTML = ""; return; }
     const db = e.target.closest && e.target.closest(".ws-deriv-coin");
     if (db) loadDeriv(db.dataset.coin);
     if (e.target.id === "ws-deriv-go") {
