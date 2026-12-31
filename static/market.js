@@ -190,7 +190,7 @@
         <div class="ws-card">
           <div class="ws-card-title">巨鲸净流向</div>
           <div class="ws-kpi-val ${netCls}" style="font-size:16px;">${netText}</div>
-          <div class="ws-muted" style="font-size:12px;margin-top:4px;">流入 ${fmtUsd(v.inflow_usd)} / 流出 ${fmtUsd(v.outflow_usd)}</div>
+          <div class="ws-muted" style="font-size:12px;margin-top:4px;">流入 ${fmtUsd(v.inflow_usd)} / 流出 ${fmtUsd(v.outflow_usd)}${d.ef_error ? " · " + esc(d.ef_error) : ""}${d.ef_shape ? " · " + esc(d.ef_shape) : ""}</div>
         </div>
         <div class="ws-card">
           <div class="ws-card-title">总市值 / BTC 占比</div>

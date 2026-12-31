@@ -401,7 +401,8 @@ def _exchange_flows(cfg):
             inflow += float(r.get("inflowUsd") or r.get("inflow") or 0)
             outflow += float(r.get("outflowUsd") or r.get("outflow") or 0)
     out = (inflow, outflow)
-    _EF_CACHE.update(at=_t.time(), data=out)
+    _EF_CACHE.update(at=_t.time(), data=out,
+                     shape=str(type(data)) + ":" + ",".join(list(data.keys())[:8]) if isinstance(data, dict) else str(type(data)))
     return out
 
 
@@ -450,8 +451,8 @@ def snapshot(active=True, tf="1h"):
     if not (inflow or outflow):
         try:
             inflow, outflow = _exchange_flows(cfg)
-        except Exception:
-            pass
+        except Exception as e:
+            data["ef_error"] = str(e)[:120]
     dv = data.get("derivatives") or {}
     m = data.get("macro") or {}
     data["verdict"] = verdict_pkg.compute_verdict(
@@ -467,6 +468,7 @@ def snapshot(active=True, tf="1h"):
         [i.get("usd") or 0 for i in w.get("items") or []], default=0)
     data["verdict"]["reasons"] = [
         f["note"] for f in data["verdict"]["factors"] if f["available"]]
+    data["ef_shape"] = _EF_CACHE.get("shape", "")
     data["api_status"] = _api_status(cfg)
     return data
 
