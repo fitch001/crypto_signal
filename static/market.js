@@ -511,7 +511,9 @@
             <td>${x.oi_change_1h != null ? x.oi_change_1h.toFixed(2) + "%" : "—"}</td>
             <td>${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"}</td>
             <td>${fmtUsd(x.liq_long)}</td><td>${fmtUsd(x.liq_short)}</td></tr>`; }).join("")}
-          </tbody></table></div></div>`;
+          </tbody></table></div>
+          <div id="ws-deriv-extra"></div></div>`;
+        loadDerivExtra();
         break;
       }
       case "leaderboard":
