@@ -67,6 +67,17 @@ def _derivatives(coins=("BTC", "ETH")):
                       params={"ccy": coin, "period": "1H"})["data"]
             d["ls_ratio"] = float(ls[0][1]) if ls else None
             try:
+                ta = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                          "long-short-account-ratio-contract-top-trader",
+                          params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
+                d["top_ls_account"] = float(ta[0][1]) if ta else None
+                tp = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                          "long-short-position-ratio-contract-top-trader",
+                          params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
+                d["top_ls_position"] = float(tp[0][1]) if tp else None
+            except Exception:
+                d["top_ls_account"] = d["top_ls_position"] = None
+            try:
                 cd = _get("https://www.okx.com/api/v5/market/candles",
                           params={"instId": f"{coin}-USDT-SWAP", "bar": "1H", "limit": 2})["data"]
                 if len(cd) > 1 and float(cd[1][4]):
@@ -416,6 +427,15 @@ def _exchange_flows(cfg):
     return out
 
 
+def _etf_netflow_usd(etf):
+    try:
+        assets = (etf or {}).get("assets") or []
+        vals = [a.get("netFlowUsdM") for a in assets[:2] if a.get("netFlowUsdM") is not None]
+        return sum(vals) * 1e6 if vals else None
+    except Exception:
+        return None
+
+
 def snapshot(active=True, tf="1h"):
     scheduler.start_mempool_ws_once()
     cfg = config.load()
@@ -472,7 +492,8 @@ def snapshot(active=True, tf="1h"):
         btc_ls_ratio=(dv.get("BTC") or {}).get("ls_ratio"),
         stable_total_usd=m.get("stable_total"),
         fear_greed=(m.get("fear_greed") or {}).get("value"),
-        has_exchange_labels=bool(inflow or outflow))
+        has_exchange_labels=bool(inflow or outflow),
+        etf_netflow_usd=_etf_netflow_usd(data.get("etf")))
     data["verdict"]["whale_count"] = len(w.get("items") or [])
     data["verdict"]["whale_max"] = max(
         [i.get("usd") or 0 for i in w.get("items") or []], default=0)
