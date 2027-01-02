@@ -55,77 +55,80 @@ def _derivatives(coins=("BTC", "ETH")):
     def fetch():
         out = {}
         for coin in coins:
-            d = {}
-            fr = _get("https://www.okx.com/api/v5/public/funding-rate",
-                      params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
-            d["funding"] = float(fr["fundingRate"]) * 100
-            oi = _get("https://www.okx.com/api/v5/public/open-interest",
-                      params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
-            d["oi_usd"] = float(oi.get("oiUsd") or 0)
-            ls = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
-                      "long-short-account-ratio",
-                      params={"ccy": coin, "period": "1H"})["data"]
-            d["ls_ratio"] = float(ls[0][1]) if ls else None
             try:
-                ta = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
-                          "long-short-account-ratio-contract-top-trader",
-                          params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
-                d["top_ls_account"] = float(ta[0][1]) if ta else None
-                tp = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
-                          "long-short-position-ratio-contract-top-trader",
-                          params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
-                d["top_ls_position"] = float(tp[0][1]) if tp else None
+                d = {}
+                fr = _get("https://www.okx.com/api/v5/public/funding-rate",
+                          params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
+                d["funding"] = float(fr["fundingRate"]) * 100
+                oi = _get("https://www.okx.com/api/v5/public/open-interest",
+                          params={"instId": f"{coin}-USDT-SWAP"})["data"][0]
+                d["oi_usd"] = float(oi.get("oiUsd") or 0)
+                ls = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                          "long-short-account-ratio",
+                          params={"ccy": coin, "period": "1H"})["data"]
+                d["ls_ratio"] = float(ls[0][1]) if ls else None
+                try:
+                    ta = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                              "long-short-account-ratio-contract-top-trader",
+                              params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
+                    d["top_ls_account"] = float(ta[0][1]) if ta else None
+                    tp = _get("https://www.okx.com/api/v5/rubik/stat/contracts/"
+                              "long-short-position-ratio-contract-top-trader",
+                              params={"instId": f"{coin}-USDT-SWAP", "period": "5m"})["data"]
+                    d["top_ls_position"] = float(tp[0][1]) if tp else None
+                except Exception:
+                    d["top_ls_account"] = d["top_ls_position"] = None
+                try:
+                    bg = _get("https://api.bitget.com/api/v2/mix/market/current-fund-rate",
+                              params={"symbol": f"{coin}USDT", "productType": "USDT-FUTURES"})
+                    d["funding_bitget"] = float(bg["data"][0]["fundingRate"]) * 100
+                except Exception:
+                    d["funding_bitget"] = None
+                try:
+                    bn = _get("https://fapi.binance.com/fapi/v1/premiumIndex",
+                              params={"symbol": f"{coin}USDT"})
+                    d["funding_binance"] = float(bn["lastFundingRate"]) * 100
+                except Exception:
+                    d["funding_binance"] = None
+                try:
+                    cd = _get("https://www.okx.com/api/v5/market/candles",
+                              params={"instId": f"{coin}-USDT-SWAP", "bar": "1H", "limit": 2})["data"]
+                    if len(cd) > 1 and float(cd[1][4]):
+                        d["px_change_1h"] = (float(cd[0][4]) / float(cd[1][4]) - 1) * 100
+                except Exception:
+                    pass
+                try:
+                    oih = _get("https://www.okx.com/api/v5/rubik/stat/"
+                               "contracts/open-interest-volume",
+                               params={"ccy": coin, "period": "1H"})["data"]
+                    if len(oih) > 1 and float(oih[1][1]):
+                        d["oi_change_1h"] = (float(oih[0][1])
+                                             / float(oih[1][1]) - 1) * 100
+                except Exception:
+                    pass
+                try:
+                    liq = _get("https://www.okx.com/api/v5/public/"
+                               "liquidation-orders",
+                               params={"instType": "SWAP",
+                                       "uly": f"{coin}-USDT",
+                                       "state": "filled", "limit": 100})
+                    long_usd = short_usd = 0.0
+                    for row in liq.get("data") or []:
+                        for det in row.get("details") or []:
+                            ct_val = {"BTC": 0.01, "ETH": 0.1, "SOL": 1, "DOGE": 1000, "XRP": 100, "HYPE": 0.1}.get(coin, 1)
+                            usd = float(det.get("sz") or 0) * float(
+                                det.get("bkPx") or 0) * ct_val
+                            if det.get("posSide") == "long":
+                                long_usd += usd
+                            else:
+                                short_usd += usd
+                    d["liq_long"] = long_usd
+                    d["liq_short"] = short_usd
+                except Exception:
+                    pass
+                out[coin] = d
             except Exception:
-                d["top_ls_account"] = d["top_ls_position"] = None
-            try:
-                bg = _get("https://api.bitget.com/api/v2/mix/market/current-fund-rate",
-                          params={"symbol": f"{coin}USDT", "productType": "USDT-FUTURES"})
-                d["funding_bitget"] = float(bg["data"][0]["fundingRate"]) * 100
-            except Exception:
-                d["funding_bitget"] = None
-            try:
-                bn = _get("https://fapi.binance.com/fapi/v1/premiumIndex",
-                          params={"symbol": f"{coin}USDT"})
-                d["funding_binance"] = float(bn["lastFundingRate"]) * 100
-            except Exception:
-                d["funding_binance"] = None
-            try:
-                cd = _get("https://www.okx.com/api/v5/market/candles",
-                          params={"instId": f"{coin}-USDT-SWAP", "bar": "1H", "limit": 2})["data"]
-                if len(cd) > 1 and float(cd[1][4]):
-                    d["px_change_1h"] = (float(cd[0][4]) / float(cd[1][4]) - 1) * 100
-            except Exception:
-                pass
-            try:
-                oih = _get("https://www.okx.com/api/v5/rubik/stat/"
-                           "contracts/open-interest-volume",
-                           params={"ccy": coin, "period": "1H"})["data"]
-                if len(oih) > 1 and float(oih[1][1]):
-                    d["oi_change_1h"] = (float(oih[0][1])
-                                         / float(oih[1][1]) - 1) * 100
-            except Exception:
-                pass
-            try:
-                liq = _get("https://www.okx.com/api/v5/public/"
-                           "liquidation-orders",
-                           params={"instType": "SWAP",
-                                   "uly": f"{coin}-USDT",
-                                   "state": "filled", "limit": 100})
-                long_usd = short_usd = 0.0
-                for row in liq.get("data") or []:
-                    for det in row.get("details") or []:
-                        ct_val = {"BTC": 0.01, "ETH": 0.1, "SOL": 1, "DOGE": 1000, "XRP": 100, "HYPE": 0.1}.get(coin, 1)
-                        usd = float(det.get("sz") or 0) * float(
-                            det.get("bkPx") or 0) * ct_val
-                        if det.get("posSide") == "long":
-                            long_usd += usd
-                        else:
-                            short_usd += usd
-                d["liq_long"] = long_usd
-                d["liq_short"] = short_usd
-            except Exception:
-                pass
-            out[coin] = d
+                out[coin] = {}
         return out
     return _cached("derivatives:" + ",".join(coins), 60, fetch) if coins == ("BTC", "ETH") else fetch()
 
