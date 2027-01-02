@@ -225,7 +225,7 @@
           const px=x.px_change_1h, oi=x.oi_change_1h;
           const quad=(px==null||oi==null)?"":px>=0&&oi>=0?"价涨+OI涨 · 新多进场":px>=0?"价涨+OI跌 · 空头回补":oi>=0?"价跌+OI涨 · 新空进场":"价跌+OI跌 · 多头离场";
           const fund=x.funding; const extreme=fund!=null&&(fund>0.05||fund<-0.02);
-          return `<div class="ws-row"><span><b>${c}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme?"ws-bear":fund>=0?"ws-bull":"ws-bear"}">${fund!=null?fund.toFixed(4)+"%":"—"}${extreme?" ⚠极端":""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi!=null?(oi>=0?"+":"")+oi.toFixed(2)+"%":"—"}) · 多空比 ${x.ls_ratio!=null?x.ls_ratio.toFixed(2):"—"}${x.top_ls_account!=null?` · 大户人数 ${x.top_ls_account.toFixed(2)}/仓位 ${x.top_ls_position!=null?x.top_ls_position.toFixed(2):"—"}`:""}</span></div>`;}).join("")}
+          return `<div class="ws-row"><span><b>${c}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme?"ws-bear":fund>=0?"ws-bull":"ws-bear"}">${fund!=null?fund.toFixed(4)+"%":"—"}${extreme?" ⚠极端":""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi!=null?(oi>=0?"+":"")+oi.toFixed(2)+"%":"—"}) · 多空比 ${x.ls_ratio!=null?x.ls_ratio.toFixed(2):"—"}${x.top_ls_account!=null?` · 大户人数 ${x.top_ls_account.toFixed(2)}/仓位 ${x.top_ls_position!=null?x.top_ls_position.toFixed(2):"—"}`:""}<br><span class="ws-muted" style="font-size:11.5px;">费率 币安 ${x.funding_binance!=null?x.funding_binance.toFixed(4)+"%":"—"} · 欧易 ${fund!=null?fund.toFixed(4)+"%":"—"} · Bitget ${x.funding_bitget!=null?x.funding_bitget.toFixed(4)+"%":"—"}${(x.funding_binance!=null&&fund!=null&&Math.sign(x.funding_binance)!==Math.sign(fund))||(x.funding_bitget!=null&&fund!=null&&Math.sign(x.funding_bitget)!==Math.sign(fund))?" · ⚠跨所分歧":""}</span></span></div>`;}).join("")}
         <div id="ws-deriv-extra"></div>
       </div>
       <div class="ws-grid-2">
@@ -263,7 +263,7 @@
         <div class="ws-muted" style="font-size:13px;line-height:1.9;">${
           d.smartmoney && d.smartmoney.activity && d.smartmoney.activity.length
             ? d.smartmoney.activity.slice(0,6).map((a) =>
-                `<div class="ws-row"><span>${esc(a.name)} <span class="ws-muted">${esc(a.board)}</span></span><span class="v">${a.side?`<span class="${a.side==="多"?"ws-bull":"ws-bear"}">${a.side}头</span> `:""}${esc(a.reason)}</span></div>`
+                `<div class="ws-row"><span>${esc(a.name)} <span class="ws-muted">${esc(a.board)}</span></span><span class="v">${a.side?`<span class="${a.side==="多"?"ws-bull":"ws-bear"}">${a.side}头</span> `:""}${esc(a.reason)}${a.px?` <span class="ws-muted">当时价 ${a.px.price}${a.at?` · ${esc(a.at)}`:""}</span>`:""}</span></div>`
               ).join("")
             : esc((d.smartmoney && d.smartmoney.error) || "暂无数据")
         }</div>

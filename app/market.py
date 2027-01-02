@@ -78,6 +78,18 @@ def _derivatives(coins=("BTC", "ETH")):
             except Exception:
                 d["top_ls_account"] = d["top_ls_position"] = None
             try:
+                bg = _get("https://api.bitget.com/api/v2/mix/market/current-fund-rate",
+                          params={"symbol": f"{coin}USDT", "productType": "USDT-FUTURES"})
+                d["funding_bitget"] = float(bg["data"][0]["fundingRate"]) * 100
+            except Exception:
+                d["funding_bitget"] = None
+            try:
+                bn = _get("https://fapi.binance.com/fapi/v1/premiumIndex",
+                          params={"symbol": f"{coin}USDT"})
+                d["funding_binance"] = float(bn["lastFundingRate"]) * 100
+            except Exception:
+                d["funding_binance"] = None
+            try:
                 cd = _get("https://www.okx.com/api/v5/market/candles",
                           params={"instId": f"{coin}-USDT-SWAP", "bar": "1H", "limit": 2})["data"]
                 if len(cd) > 1 and float(cd[1][4]):
@@ -286,7 +298,7 @@ _SM_CACHE = {"at": 0, "data": None}
 def _smartmoney(cfg):
     """web3smartmoney.com 聪明钱动向（个人站公开 JSON，1 小时缓存，只展示）。"""
     import time as _t
-    if _SM_CACHE["data"] and _t.time() - _SM_CACHE["at"] < 3600:
+    if _SM_CACHE["data"] and _t.time() - _SM_CACHE["at"] < 600:
         return _SM_CACHE["data"]
     d = _get("https://web3smartmoney.com/hub/overview.json")
     src = d.get("traders") or d.get("activity") or []
@@ -298,6 +310,32 @@ def _smartmoney(cfg):
              "symbol": a.get("symbol") or a.get("context") or "", "reason": reason.replace("相对上一快照", ""),
              "side": side, "board": a.get("board") or "/".join(a.get("boards") or []),
              "at": str(a.get("at") or "")[:16]})
+    import re as _re
+    import datetime as _dt
+    times = {}
+    for ev in d.get("activity") or []:
+        key = (ev.get("symbol") or "", _re.search(r"\$[\d.]+M", ev.get("reason") or ""))
+        times[(ev.get("symbol") or "", key[1].group(0) if key[1] else "")] = ev.get("at")
+    for a in acts:
+        mm = _re.search(r"\b([A-Z]{2,10})\b", a["reason"])
+        coin = (a["symbol"] or (mm.group(1) if mm else "")).upper()
+        a["coin"] = coin
+        amt = _re.search(r"\$[\d.]+M", a["reason"])
+        at = times.get((coin, amt.group(0) if amt else ""))
+        a["at"] = (at or "")[:16].replace("T", " ")
+        a["px"] = None
+        if coin and at:
+            try:
+                ts = int(_dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() * 1000)
+                cd = _get("https://api.bitget.com/api/v2/mix/market/history-candles",
+                          params={"symbol": f"{coin}USDT", "productType": "USDT-FUTURES",
+                                  "granularity": "15m", "startTime": ts - 900000, "endTime": ts + 900000})
+                rows = cd.get("data") or []
+                if rows:
+                    best = min(rows, key=lambda r: abs(int(r[0]) - ts))
+                    a["px"] = {"price": float(best[4])}
+            except Exception:
+                pass
     out = {"activity": acts, "hints": (d.get("hints") or [])[:1]}
     _SM_CACHE.update(at=_t.time(), data=out)
     return out
