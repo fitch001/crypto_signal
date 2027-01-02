@@ -221,11 +221,7 @@
 
       <div class="ws-card" style="margin-top:12px;">
         <div class="ws-card-title">衍生品拥挤度（OKX 合约）<span style="float:right;"><input id="ws-deriv-input2" placeholder="加币种" style="width:64px;"><button id="ws-deriv-go2">加</button></span></div>
-        ${["BTC","ETH"].map((c)=>{const x=(d.derivatives||{})[c]||{};
-          const px=x.px_change_1h, oi=x.oi_change_1h;
-          const quad=(px==null||oi==null)?"":px>=0&&oi>=0?"价涨+OI涨 · 新多进场":px>=0?"价涨+OI跌 · 空头回补":oi>=0?"价跌+OI涨 · 新空进场":"价跌+OI跌 · 多头离场";
-          const fund=x.funding; const extreme=fund!=null&&(fund>0.05||fund<-0.02);
-          return `<div class="ws-row"><span><b>${c}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme?"ws-bear":fund>=0?"ws-bull":"ws-bear"}">${fund!=null?fund.toFixed(4)+"%":"—"}${extreme?" ⚠极端":""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi!=null?(oi>=0?"+":"")+oi.toFixed(2)+"%":"—"}) · 多空比 ${x.ls_ratio!=null?x.ls_ratio.toFixed(2):"—"}${x.top_ls_account!=null?` · 大户人数 ${x.top_ls_account.toFixed(2)}/仓位 ${x.top_ls_position!=null?x.top_ls_position.toFixed(2):"—"}`:""}<br><span class="ws-muted" style="font-size:11.5px;">费率 币安 ${x.funding_binance!=null?x.funding_binance.toFixed(4)+"%":"—"} · 欧易 ${fund!=null?fund.toFixed(4)+"%":"—"} · Bitget ${x.funding_bitget!=null?x.funding_bitget.toFixed(4)+"%":"—"}${(x.funding_binance!=null&&fund!=null&&Math.sign(x.funding_binance)!==Math.sign(fund))||(x.funding_bitget!=null&&fund!=null&&Math.sign(x.funding_bitget)!==Math.sign(fund))?" · ⚠跨所分歧":""}</span></span></div>`;}).join("")}
+        <div id="ws-deriv-main"><div class="ws-row"><span class="ws-muted">BTC/ETH 加载中…</span></div></div>
         <div id="ws-deriv-extra"></div>
       </div>
       <div class="ws-grid-2">
@@ -623,20 +619,24 @@
   }
   function derivCoins() { try { return JSON.parse(localStorage.getItem("wsDerivCoins") || "[]"); } catch (e) { return []; } }
   function saveDerivCoin(coin) { const l = derivCoins(); if (!l.includes(coin)) { l.push(coin); localStorage.setItem("wsDerivCoins", JSON.stringify(l)); } }
-  async function derivRow(coin) {
+  async function derivRow(coin, canDel = true) {
     const r = await fetch("/api/market/deriv?coin=" + encodeURIComponent(coin));
     const x = await r.json();
     if (x.error) return `<div class="ws-row"><span><b>${esc(coin)}</b></span><span class="v ws-muted">${esc(x.error)} <button class="ws-deriv-del" data-coin="${esc(coin)}">删</button></span></div>`;
     const px = x.px_change_1h, oi = x.oi_change_1h;
     const quad = (px == null || oi == null) ? "" : px >= 0 && oi >= 0 ? "价涨+OI涨 · 新多进场" : px >= 0 ? "价涨+OI跌 · 空头回补" : oi >= 0 ? "价跌+OI涨 · 新空进场" : "价跌+OI跌 · 多头离场";
-    return `<div class="ws-row"><span><b>${esc(x.coin)}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 ${x.funding != null ? x.funding.toFixed(4) + "%" : "—"} · OI ${fmtUsd(x.oi_usd)} (${oi != null ? (oi >= 0 ? "+" : "") + oi.toFixed(2) + "%" : "—"}) · 多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"}${x.top_ls_account != null ? ` · 大户人数 ${x.top_ls_account.toFixed(2)}/仓位 ${x.top_ls_position != null ? x.top_ls_position.toFixed(2) : "—"}` : ""} <button class="ws-deriv-del" data-coin="${esc(x.coin)}">删</button></span></div>`;
+    const fund = x.funding, extreme = fund != null && (fund > 0.05 || fund < -0.02);
+    const diverge = (x.funding_binance != null && fund != null && Math.sign(x.funding_binance) !== Math.sign(fund)) || (x.funding_bitget != null && fund != null && Math.sign(x.funding_bitget) !== Math.sign(fund));
+    return `<div class="ws-row"><span><b>${esc(x.coin)}</b> <span class="ws-muted">${quad}</span></span><span class="v">费率 <span class="${extreme ? "ws-bear" : fund >= 0 ? "ws-bull" : "ws-bear"}">${fund != null ? fund.toFixed(4) + "%" : "—"}${extreme ? " ⚠极端" : ""}</span> · OI ${fmtUsd(x.oi_usd)} (${oi != null ? (oi >= 0 ? "+" : "") + oi.toFixed(2) + "%" : "—"}) · 多空比 ${x.ls_ratio != null ? x.ls_ratio.toFixed(2) : "—"}${x.top_ls_account != null ? ` · 大户人数 ${x.top_ls_account.toFixed(2)}/仓位 ${x.top_ls_position != null ? x.top_ls_position.toFixed(2) : "—"}` : ""}${canDel ? ` <button class="ws-deriv-del" data-coin="${esc(x.coin)}">删</button>` : ""}<br><span class="ws-muted" style="font-size:11.5px;">费率 币安 ${x.funding_binance != null ? x.funding_binance.toFixed(4) + "%" : "—"} · 欧易 ${fund != null ? fund.toFixed(4) + "%" : "—"} · Bitget ${x.funding_bitget != null ? x.funding_bitget.toFixed(4) + "%" : "—"}${diverge ? " · ⚠跨所分歧" : ""}</span></span></div>`;
   }
   async function loadDerivExtra() {
+    const main = document.getElementById("ws-deriv-main");
+    if (main) main.innerHTML = (await Promise.all(["BTC", "ETH"].map((c) => derivRow(c, false)))).join("");
     const el = document.getElementById("ws-deriv-extra");
     if (!el) return;
     const coins = derivCoins();
     if (!coins.length) { el.innerHTML = ""; return; }
-    el.innerHTML = (await Promise.all(coins.map(derivRow))).join("");
+    el.innerHTML = (await Promise.all(coins.map((c) => derivRow(c)))).join("");
   }
   async function loadDeriv(coin) {
     const el = document.getElementById("ws-deriv-body");
